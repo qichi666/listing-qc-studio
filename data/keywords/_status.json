@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "site": "US",
-  "lastAttemptAt": "2026-11-23T10:49:13.619Z",
-  "lastSuccessAt": "2026-11-23T10:49:13.619Z",
+  "lastAttemptAt": "2026-11-30T11:40:20.743Z",
+  "lastSuccessAt": "2026-11-30T11:40:20.743Z",
   "ok": true,
   "exitCode": 0,
   "reason": "",
-  "host": "runnervm0hi8g",
+  "host": "runnervm3lb7s",
   "budget": 214,
   "requests": 212,
   "keywordCount": 2075,
-  "asinCount": 675,
-  "durationMs": 297379
+  "asinCount": 670,
+  "durationMs": 298427
 }
