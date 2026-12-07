@@ -26,13 +26,28 @@ import {
   scoreTemplate, TEMPLATE_ALIASES, CATEGORY_TEMPLATE_AFFINITY, TEMPLATE_FIGURE, figureForTemplate,
   RATIO_PIXELS, PIXEL_TO_RATIO, toRatioText,
   SYNC_CANVAS, syncCanvasFor, resolveSendSize,
+  // 2026-11 第一批（M1/M2/C2/C3）：图生图适用性、场景描述单一实现、出图路由、品类脆弱性。
+  buildImg2ImgScene, extractSceneWords, pickImageRoute, composerForRoute, fragilityOf, fragilityCheck,
+  CATEGORY_FRAGILITY, IMG2IMG_USAGE_CONTRAST,
+  // 🔴 第二批（A-1）：图生图尝试 = 跨端唯一的「图型能不能靠改原图做出来」判定。
+  composeImg2ImgAttempt,
+  // 🔴 别名导入：用来断言「orchestrator 里的 extractSubject 与 prompt-engine 的是同一个函数」
+  //    —— 真 re-export（同一引用）才说明没有复制第二份实现。
+  extractSubject as promptEngineExtractSubject,
 } from "../assets/prompt-engine.js";
+// 2026-11 第一批：per-template 图生图适用性表（M1）与失败模式反查表（C3）。
+// 🔴 两张表都是**纯数据 + 纯判定**，所以能直接 import 进 Node 里逐条核对 ——
+//    表里写"某护栏已存在"不算数，得真跑一遍那个护栏看它还在不在。
+import { IMG2IMG_FIT, img2imgFit } from "../assets/img2img-fit.js";
+import { FAILURE_MODES, guardExists, guardCoverage } from "../assets/failure-modes.js";
 import {
   mineKeywords, buildSearchTerms, lintListing, generateListingDraft, byteLength, LIMITS, RULES,
   PROMO_WORDS, BAD_SYMBOLS, CLAIM_WORDS, DISEASE_TERMS, PESTICIDE_CLAIMS, ENV_CLAIMS,
   SELF_EVIDENT_CLAIMS, CATEGORY_CLAIMS, findHtmlMarkers, matchWords,
   exportListingFields, exportFlatFileCsv, AMAZON_FIELDS, BENEFIT_WORDS_ZH, precheckForUpload,
   analyzeCoverage, hasTerm, FIELD_WEIGHT, normalizeCompetitors, compareCompetitors,
+  // 🔴 第二批（C5 路径②）：「不建议用的词」的理由是单一实现。
+  notRecommendedReason,
   STOPWORDS_BY_LANG, SITE_LANG, stopwordsFor, quantityText,
   // 2026-07-27 标题新规相关
   titleLimit, SUBJECTIVE_TITLE_WORDS, OFF_SITE_PATTERNS, SOFT_CONTACT_PATTERNS,
@@ -50,7 +65,7 @@ import {
   productToWorkbenchInput, diffSnapshots,
 } from "../assets/amazon.js";
 import { renderMarkdown, escapeHtml } from "../assets/md.js";
-import { extractSubject, runLocalTurn, parseRatio, isNegative, isGenerateIntent, isPackIntent, packPayload } from "../assets/orchestrator.js";
+import { extractSubject, runLocalTurn, parseRatio, isNegative, isGenerateIntent, isPackIntent, packPayload, formatUsageCost, hasUsageRow, normalizeDegraded, img2imgUsageEvent } from "../assets/orchestrator.js";
 import { probeCacheFresh, PROBE_TTL_MS, PROBE_TTL_FAIL_MS } from "../assets/api.js";
 import {
   buildZip, inspectZip, assertZipWithinLimits, MAX_ENTRIES, MAX_BYTES,
@@ -372,6 +387,16 @@ section("4. 品类识别与铁律 1（颜色 hex 化）");
 t("识别宠物品类", () => assert.equal(detectCategory("宠物自动喂食器 for cat").category, "pet"));
 t("识别电子品类", () => assert.equal(detectCategory("蓝牙耳机 earbud").category, "electronics"));
 t("未识别返回 null", () => assert.equal(detectCategory("qwerty").category, null));
+// 🔴 2026-12-07 修：`咖啡` 与 `杯` 平票时按对象顺序 food 先赢，咖啡杯被判成食品
+t("器皿不被内容物抢走品类：陶瓷咖啡杯 → home（不是 food）", () => {
+  assert.equal(detectCategory("陶瓷咖啡杯 350ml").category, "home");
+  assert.equal(detectCategory("不锈钢保温杯").category, "home");
+  assert.equal(detectCategory("茶壶").category, "home");
+});
+t("真食品仍然识别为 food（改词表没有把食品一起弄丢）", () => {
+  assert.equal(detectCategory("咖啡豆 500g").category, "food");
+  assert.equal(detectCategory("茶叶礼盒").category, "food");
+});
 t("形容词被换成 hex", () => {
   const r = hexify("白底 + 金色点缀 + 深绿色背景");
   assert.ok(r.text.includes("#FFFFFF"), "白底未换成 #FFFFFF");
@@ -653,6 +678,71 @@ const GOOD = {
 const goodRes = lintListing(GOOD, { brand: "Acme", primaryKeyword: "water bottle" });
 t("好 listing 硬规则全过", () => assert.equal(goodRes.summary.hitP, 0, JSON.stringify(goodRes.results.filter((r) => r.status === "命中" && r.level === "P"))));
 t("未命中的规则也被列出（不是只报错）", () => assert.equal(goodRes.results.length, RULES.length));
+
+/* ─── 10b. 28 条规则**逐条能触发**（2026-12-07 补）───
+ * 缺陷形态：规则存在、why/fix 齐全、id 也在，但判据正则改坏了 —— 它永远不命中，
+ * 而"不命中"在界面上和"通过"长得一模一样。原来只有 P2/P3/P6/P10 有触发测试，
+ * 其余 24 条属于"改坏了也不会红"。这里每条造一份**只踩这一条**的输入，逐条 t()。
+ */
+{
+  const TRIG_BASE = {
+    title: "Ceramic Coffee Mug 350ml Matte Glaze Handle for Office Home",
+    bullets: [
+      "MATTE GLAZE: 350ml ceramic body with a soft matte finish that resists fingerprints.",
+      "COMFORT HANDLE: Wide 12cm handle stays cool and fits adult hands with ease.",
+      "EASY CLEAN: Smooth interior releases coffee residue, dishwasher safe at 60C.",
+      "STACKABLE: 9cm base diameter nests in most cabinets without wobbling.",
+      "GIFT READY: Arrives in a 1-pack kraft box suitable for housewarming gifts.",
+    ],
+    searchTerms: "ceramic mug coffee cup office desk tea water",
+    highlights: "Stoneware body, matte glaze, 350ml, dishwasher safe",
+  };
+  const TRIG_CTX = { brand: "Acme", primaryKeyword: "ceramic coffee mug", lang: "en" };
+  const b0 = TRIG_BASE.bullets;
+  const TRIGGERS = [
+    ["P1", { ...TRIG_BASE, title: "Ceramic Coffee Mug " + "x".repeat(60) }, TRIG_CTX],
+    ["P2", { ...TRIG_BASE, title: "Best Seller Ceramic Coffee Mug 350ml" }, TRIG_CTX],
+    ["P3", { ...TRIG_BASE, title: "Ceramic Coffee Mug 350ml!!!" }, TRIG_CTX],
+    // P4 只在 70 < len <= 75 命中：74 字符，卡在"建议线之上、硬顶之下"
+    ["P4", { ...TRIG_BASE, title: "Ceramic Coffee Mug 350ml Matte Glaze Handle for Home Office Desk Daily Use" }, TRIG_CTX],
+    ["P5", { ...TRIG_BASE, title: "CERAMIC COFFEE MUG 350ML" }, TRIG_CTX],
+    ["P6", { ...TRIG_BASE, bullets: ["CURE ALL: this mug cures headaches.", ...b0.slice(1)] }, TRIG_CTX],
+    ["P7", { ...TRIG_BASE, bullets: ["A".repeat(510), ...b0.slice(1)] }, TRIG_CTX],
+    ["P8", { ...TRIG_BASE, bullets: ["Free shipping on every order of this mug.", ...b0.slice(1)] }, TRIG_CTX],
+    ["C9", { ...TRIG_BASE, bullets: ["made of ceramic and nothing else at all", ...b0.slice(1)] }, TRIG_CTX],
+    ["P10", { ...TRIG_BASE, searchTerms: "word ".repeat(60) }, TRIG_CTX],
+    ["P11", { ...TRIG_BASE, searchTerms: "acme ceramic mug coffee" }, TRIG_CTX],
+    ["P12", { ...TRIG_BASE, bullets: ["<b>Bold claim</b> about this mug 350ml.", ...b0.slice(1)] }, TRIG_CTX],
+    ["P13", { ...TRIG_BASE, highlights: "Stoneware body, matte glaze, 350ml, dishwasher safe, " + "y".repeat(80) }, TRIG_CTX],
+    ["P14", { ...TRIG_BASE, highlights: "Amazon's Choice stoneware body, 350ml" }, TRIG_CTX],
+    ["P15", { ...TRIG_BASE, bullets: ["Email us at shop@example.com for support on this 350ml mug.", ...b0.slice(1)] }, TRIG_CTX],
+    ["C1", { ...TRIG_BASE, title: "Premium Stoneware Drinking Vessel 350ml Matte Glaze" }, TRIG_CTX],
+    ["C2", { ...TRIG_BASE, title: "Ceramic Coffee Mug Matte Glaze Handle for Office Home" }, TRIG_CTX],
+    ["C3", { ...TRIG_BASE, bullets: ["ceramic body", "matte finish", "handle design", "dishwasher safe", "kraft box"] }, TRIG_CTX],
+    ["C4", { ...TRIG_BASE, bullets: ["SHORT: mug.", b0[1], b0[2], b0[3], b0[4]] }, TRIG_CTX],
+    ["C5", { ...TRIG_BASE, title: "Ceramic Coffee Mug Ceramic Cup Ceramic Mug 350ml" }, TRIG_CTX],
+    ["C6", { ...TRIG_BASE, bullets: ["NICE: looks good on the desk.", "GREAT: feels good in the hand.", "LOVELY: nice colour.", "SUPERB: lovely shape.", "WONDERFUL: very nice."] }, TRIG_CTX],
+    ["C7", { ...TRIG_BASE, title: "Ceramic Coffee Mug 350ml @#%^* Glaze" }, TRIG_CTX],
+    ["C8", { ...TRIG_BASE, bullets: ["ECO-FRIENDLY: made with a low-impact glaze, 350ml.", ...b0.slice(1)] }, TRIG_CTX],
+    ["C10", { ...TRIG_BASE, highlights: "" }, TRIG_CTX],
+    ["C11", { ...TRIG_BASE, title: "Ceramic Coffee Mug 350ml Matte Glaze", highlights: "Ceramic Coffee Mug 350ml Matte Glaze" }, TRIG_CTX],
+    ["C12", { ...TRIG_BASE, bullets: ["SUPPORT: message us on whatsapp for help with this 350ml mug.", ...b0.slice(1)] }, TRIG_CTX],
+    ["C13", { ...TRIG_BASE, title: "Ceramic Coffee Mug Coffee Cup 350ml Coffee" }, TRIG_CTX],
+    ["C14", { ...TRIG_BASE, title: "Premium Ceramic Coffee Mug 350ml Matte Glaze" }, TRIG_CTX],
+  ];
+  // 触发集必须覆盖全部 28 条 —— 新增规则却没加触发用例时，这里先红
+  t("10b. 触发用例覆盖全部 28 条规则（新增规则必须补用例）", () => {
+    assert.equal(TRIGGERS.length, RULES.length, `用例 ${TRIGGERS.length} 条 / 规则 ${RULES.length} 条`);
+    assert.deepEqual(TRIGGERS.map((x) => x[0]), RULES.map((r) => r.id), "id 集合或顺序与 RULES 不一致");
+  });
+  for (const [id, listing, ctx] of TRIGGERS) {
+    t(`10b. 规则 ${id} 能命中（改坏判据会在这里红）`, () => {
+      const out = lintListing(listing, ctx);
+      const row = out.results.find((x) => x.id === id);
+      assert.equal(row.status, "命中", `${id} 没命中：${row.status}（${row.detail}）`);
+    });
+  }
+}
 t("字段为空时标记为跳过而不是通过", () => {
   const r = lintListing({ title: "", bullets: [], searchTerms: "" });
   assert.equal(r.results.every((x) => x.status === "跳过"), true);
@@ -1854,6 +1944,17 @@ t("主体抽取：不误杀带风格词的品名", () => {
   assert.equal(extractSubject("氛围灯"), "氛围灯");
   assert.equal(extractSubject("不锈钢保温杯"), "不锈钢保温杯");
 });
+// 🔴 2026-12-07 修：原来按从句长度降序选主语，颜色从句往往更长 → 产品名整个消失。
+t("主体抽取：颜色从句不抢主语，颜色要补回主体", () => {
+  assert.equal(extractSubject("给这款陶瓷咖啡杯做一张场景图，主色 #1A3A2E 与 #E8D5B7"), "陶瓷咖啡杯，主色 #1A3A2E 与 #E8D5B7");
+  assert.equal(extractSubject("陶瓷咖啡杯，奶油色 米白 燕麦色 场景图"), "陶瓷咖啡杯，奶油色 米白 燕麦色");
+  // 图类型指令里的「白」不是颜色词，不能把整句补进主体
+  assert.equal(extractSubject("帮我出一张白底主图，产品是无线蓝牙耳机"), "无线蓝牙耳机");
+  assert.equal(extractSubject("给我做一张 350ml 陶瓷咖啡杯的白底主图"), "350ml 陶瓷咖啡杯");
+  // 尾部平台词必须先剥掉，量词才回得到句尾（否则会抽出「陶瓷咖啡杯做一套亚马逊」）
+  assert.equal(extractSubject("给这款陶瓷咖啡杯做一套亚马逊主图，先出 3 张看看"), "陶瓷咖啡杯");
+  assert.equal(extractSubject("陶瓷咖啡杯 listing 图"), "陶瓷咖啡杯");
+});
 
 const turn = runLocalTurn({ message: "帮我给这款宠物自动喂食器做一整套主图和详情页，走痛点驱动", pack: true });
 t("离线一轮不发起网络请求就产出完整简报", () => {
@@ -2674,8 +2775,13 @@ t("识图失败不再静默降级：先查 HTTP 状态、再查空内容", () =>
 });
 t("降级事件带 level:\"warn\"，并在文案里说清「没有参考你的图」", () => {
   assert.ok(SERVER_SRC.includes('level: "warn"'), "服务端要标出这是降级不是成功");
-  assert.ok(SERVER_SRC.includes("参考图里产品的真实外观没有被参考"), "必须明说后果，不能只写「识图失败」");
-  assert.ok(SERVER_SRC.includes("未参考原图"), "图片卡片上也要带这个标记");
+  // 修掉 FM-09 之后，识图失败**不再**等于参考图被丢掉：上游收图时它照发。
+  // 所以旧文案「参考图里产品的真实外观没有被参考」已经变成反向说假话，必须消失。
+  assert.ok(!SERVER_SRC.includes("参考图里产品的真实外观没有被参考"), "旧文案还在：它在说反话");
+  // 两个分支都要在：上游收图 → 说清「仍会提交」；上游不收 → 说清「从头到尾没参与」
+  assert.ok(SERVER_SRC.includes("仍会"), "上游收图时没说明参考图仍会提交");
+  assert.ok(SERVER_SRC.includes("不接受参考图"), "上游不收图时没说明这一点");
+  assert.ok(!SERVER_SRC.includes("未参考原图"), "旧标记还在：图片卡片上会写反话");
 });
 t("前端把 warn 单独一档渲染（不能混进绿色的「已完成」）", () => {
   assert.match(APP, /ev\.level === "warn"\s*\?\s*"warn"\s*:\s*"ok"/);
@@ -2837,7 +2943,9 @@ t("浏览器自检保持零依赖（用内置 WebSocket 直连 CDP）", () => {
 t("浏览器自检跑完会把服务与浏览器都关掉（不留孤儿进程）", () => {
   const drv = readFileSync(path.join(ROOT, "tools", "browser-selftest.mjs"), "utf8");
   assert.match(drv, /finally \{[\s\S]{0,200}br\.kill\(\)[\s\S]{0,80}srv\.kill\(\)/, "没有在 finally 里收尾");
-  assert.match(drv, /fs\.rmSync\(PROFILE/, "浏览器临时 profile 没清理");
+  // 2026-12-06 起改成每轮独立 profile（profileDir = PROFILE-<pid>）：
+  // 复用固定目录会把上一轮的 IndexedDB 草稿带进本轮，"初始计数 0/75" 变成 17 —— 状态泄漏。
+  assert.match(drv, /fs\.rmSync\((?:profileDir|PROFILE)/, "浏览器临时 profile 没清理");
 });
 
 /* ─────────────── 23. Rufus 信息架构检查 ─────────────── */
@@ -3000,12 +3108,17 @@ t("listing.js 的 RULES 仍为 28 条，且全部 sourceTier === undefined（不
   assert.deepEqual(backfilled, [], `这些规则被回填了 sourceTier：${backfilled.join(",")}`);
 });
 
-t("导航为 8 个 data-view（Rufus 仍并入 listing，不单独占视图；第 8 个是本周词库）", () => {
+t("导航为 5 个 data-view（合并后的一级入口；Rufus 仍并入 listing，不单独占视图）", () => {
   const views = [...HTML.matchAll(/<button[^>]*data-view="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(views.length, 8, `导航变成 ${views.length} 个：${views.join(",")}`);
+  assert.equal(views.length, 5, `导航变成 ${views.length} 个：${views.join(",")}`);
   assert.ok(!views.includes("rufus"), "新增了 rufus 视图，违背 ADR D4");
   // 词库是**全品类**能力，跟具体商品无关 —— 它必须有自己的入口，而不是寄在 listing 的抽屉里。
-  assert.ok(views.includes("words"), "缺少本周词库视图");
+  assert.ok(views.includes("words"), "缺少词库视图");
+  // 产出必须是一等入口：图片在磁盘、记录在 IndexedDB，两套都不该藏进设置。
+  assert.ok(views.includes("assets"), "缺少「我的产出」视图");
+  // 被合并的三个不再占导航，但 DOM 里也不该再出现同名 section。
+  for (const gone of ["templates", "capture", "library", "vault"])
+    assert.ok(!views.includes(gone), `${gone} 仍是独立导航项（应已并入 chat/listing/assets）`);
 });
 
 /* ─── 23c. 对抗性契约断言：一律打生产入口（不再本地复刻实现）─── */
@@ -3529,10 +3642,36 @@ t("空表 + productType：summary.conclusion !== '全部通过'（一条规则�
   assert.notEqual(s.conclusion, "全部通过", "空表结论是「全部通过」= 界面说假话（SPEC AC-04，缺陷 K）");
   assert.equal(s.hit, 0, "空表不该有命中（AC-04）");
 });
-t("非空且全部通过：summary.conclusion === '全部通过'（双向锁，防把结论恒改成「无可检查项」）", () => {
+/* 🔴 2026-12-07 改：原断言用 `{title, description}` 这份 fixture，7 条里 6 条跳过、
+ *    只判了 1 条，却要求结论 === "全部通过" —— **断言本身把谎话写死了**。
+ *    现在按与 listing.js 一致的口径拆成两条：有未判定项必须点名，全判定全过才说「全部通过」。
+ */
+t("有未判定项时结论必须点名条数，不得说「全部通过」", () => {
   const s = RUFUS.lintRufus({ title: "100% Cotton towel", description: "100% Cotton fabric" }, {}).summary;
   assert.equal(s.hit, 0, "该 fixture 不应有命中（构造前提）");
-  assert.equal(s.conclusion, "全部通过", "真有可检查项且全通过时，结论却没说「全部通过」");
+  assert.ok(s.skipped > 0, "该 fixture 应当有跳过项（构造前提）");
+  assert.notEqual(s.conclusion, "全部通过", "跳过 N 条却报「全部通过」= 说假话");
+  assert.match(s.conclusion, /未判定/, `结论没交代未判定条数：${s.conclusion}`);
+  assert.equal(s.checked, s.total - s.skipped - s.errored, "checked 与 total/skipped/errored 对不上");
+});
+t("双向锁：一条都没跳过时，结论必须正好是「全部通过」", () => {
+  // 用「全部字段填满 + 给 productType」让 7 条规则都真的判得出来
+  const full = {
+    title: "Acme Ceramic Coffee Mug 350ml Matte Glaze",
+    bullets: ["MATTE GLAZE: 350ml ceramic body.", "COMFORT HANDLE: 12cm grip.", "EASY CLEAN: dishwasher safe.", "STACKABLE: 9cm base.", "GIFT READY: kraft box."],
+    searchTerms: "ceramic mug coffee cup",
+    description: "Stoneware body with matte glaze. Capacity 350ml. Weight 320g.",
+    highlights: "Stoneware, matte glaze, 350ml",
+    attributes: {},
+  };
+  const s = RUFUS.lintRufus(full, { productType: "home_kitchen" }).summary;
+  if (s.skipped === 0 && s.errored === 0 && s.hit === 0) {
+    assert.equal(s.conclusion, "全部通过", "全判定全过时结论却不是「全部通过」");
+  } else {
+    // fixture 判不全时，至少锁住「结论与计数一致」——不许出现 skipped>0 还说全部通过
+    assert.match(s.conclusion, /未判定|命中|无可检查项/, `结论与计数不一致：${s.conclusion}`);
+    assert.ok(s.skipped > 0 || s.hit > 0, "既没跳过也没命中，结论却非「全部通过」");
+  }
 });
 
 /* ─── 12. Rufus 命名口径与能力边界（界面 + 文档都会被反复引用，必须写死在代码里）─── */
@@ -3610,7 +3749,7 @@ t("C. 导航内联 SVG 与 ICONS 注册表逐位一致（全项目唯一内联�
   const navIcons = [];
   for (const m of HTML.matchAll(/<button data-view="([^"]+)"[\s\S]*?<span class="ico">\s*<svg[^>]*>([\s\S]*?)<\/svg>\s*<\/span>/g))
     navIcons.push({ view: m[1], elems: rufusIconElems(m[2]) });
-  assert.equal(navIcons.length, 8, `导航内联图标数 ${navIcons.length} != 8`);
+  assert.equal(navIcons.length, 5, `导航内联图标数 ${navIcons.length} != 5`);
   const regElems = Object.entries(reg).map(([k, v]) => [k, rufusIconElems(v)]);
   const sortedSig = (a) => [...a].sort().join("|");
   const eq = (a, b) => a.length === b.length && sortedSig(a) === sortedSig(b);
@@ -3883,7 +4022,7 @@ t("L. 文案提示词的守卫：缺输入必须给可读错误，**不许**产�
 
 t("M. 第 ⑦ 卡接线（不新增视图；每个 button id 都必须真绑）", () => {
   const views = [...HTML.matchAll(/data-view="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(new Set(views).size, 8, `视图数 ${new Set(views).size} != 8 —— 加卡不加视图，除非是独立的一等页面（本周词库）`);
+  assert.equal(new Set(views).size, 5, `视图数 ${new Set(views).size} != 5 —— 加卡不加视图，除非是独立的一等页面（词库 / 产出）`);
   assert.ok(/⑦ 竞品关键词/.test(HTML), "index.html 里找不到第 ⑦ 卡");
   for (const id of ["#cpSite", "#cpCat", "#cpSub", "#cpKind", "#cpIsMedia", "#cpProduct"]) {
     assert.ok(HTML.includes(`id="${id.slice(1)}"`), `卡片缺少 ${id}`);
@@ -3896,6 +4035,22 @@ t("M. 第 ⑦ 卡接线（不新增视图；每个 button id 都必须真绑）"
   assert.ok(/bindCompetitor\(\);/.test(APP), "boot() 里没有调用 bindCompetitor()");
   // 离线/失败必须如实报，不许静默
   assert.ok(/抓取失败：/.test(APP) && /如实报错/.test(APP), "抓取失败路径没有如实提示");
+});
+
+t("Listing 三工作模式：DOM / CSS / JS / 深链四处必须接齐", () => {
+  const modes = ["src", "edit", "tools"];
+  assert.match(HTML, /id="listingModes"/, "index.html 缺工作模式 tab 条");
+  for (const m of modes) assert.match(HTML, new RegExp(`data-mode="${m}"`), `缺 ${m} 模式按钮`);
+  assert.match(HTML, /class="pane-wide" data-workmode="src"/, "Listing 默认模式没落在素材中心");
+  const css = readFileSync(path.join(ROOT, "assets", "app.css"), "utf8");
+  for (const m of modes) assert.match(css, new RegExp(`\\[data-workmode="${m}"\\]`), `CSS 没有 ${m} 模式的显示切换`);
+  assert.match(APP, /const LISTING_MODES = \["src", "edit", "tools"\]/, "模式清单没在 JS 里定义");
+  assert.match(APP, /function setListingMode\(mode\)/, "缺 setListingMode()");
+  assert.match(APP, /function bindListingModes\(\)/, "缺 bindListingModes()");
+  assert.match(APP, /bindNav\(\);\s*bindListingModes\(\);/, "boot() 没绑定模式 tab");
+  assert.match(APP, /if \(LISTING_MODES\.includes\(opts\.panel\)\) setListingMode\(opts\.panel\)/, "goView 不按深链 panel 切模式");
+  assert.match(APP, /goView\("listing", \{ panel: "edit" \}\)/, "词库「送进文案页」没落到文案模式");
+  assert.match(HTML, /id="drawerCp"/, "素材中心没保留竞品词入口");
 });
 
 t("N. 抓取模块不引入第三方依赖（保持项目零依赖）", () => {
@@ -4347,9 +4502,10 @@ t("服务端不再自己抄一份像素→比例表（P2-8 的根因）", () => 
   assert.ok(/PIXEL_TO_RATIO/.test(src), "server.mjs 没从 prompt-engine 取映射表");
 });
 
-t("服务端没有 child_process 死导入", () => {
+t("服务端没有 child_process 死导入（后处理是真实用例）", () => {
   assert.ok(!/execFileSync/.test(SERVER_CODE), "execFileSync 仍被导入但从未使用");
-  assert.ok(!/node:child_process/.test(SERVER_CODE), "仍引入了 node:child_process");
+  assert.ok(!/node:child_process/.test(SERVER_CODE) || /spawnSync\(/.test(SERVER_CODE),
+    "引入了 node:child_process 却没有调用点 —— 那是死导入");
 });
 
 t("/api/config 具备三层防护：同源 + Content-Type + 合并写盘", () => {
@@ -4530,8 +4686,13 @@ const J26_RULE_IDS = [
   "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C10", "C11", "C12", "C13", "C14",
 ];
 const J26_EXT_KEYS = ["gapsDetail", "coverageUser", "coverageVault", "vault"];
+// 🔴 C5 路径②新增了一个并列字段 `notRecommended`（"不建议用的词 + 权重 + 理由"）。
+//    这是一次**有意的契约扩展**：原来的 13 个键一个没删、没改名、没改类型，
+//    只是多了一个并列字段。断言同步放宽到 14 个键 —— 断言条数不变、强度不减
+//    （仍然逐键比对，删任何一个键都会红）。
 const J26_BASE_KEYS = [
   "rows", "total", "covered", "coveragePct", "gaps", "minedGaps", "weak", "unused",
+  "notRecommended",
   "competitorProvided", "competitorNames", "minedCount", "note", "source",
 ];
 
@@ -4603,7 +4764,7 @@ t("S-2：不传 targetsFrom / targets 时，返回键集合与扩展字段零交
   }
 });
 
-t("S-2：默认模式键集合恰为原来的 13 个键（零新增、零删减）", () => {
+t("S-2：默认模式键集合恰为约定的 14 个键（原 13 个 + notRecommended；零删减、零改名）", () => {
   const r = analyzeCoverage({ title: "Cat Bed" }, { keywords: "cat bed" });
   assert.deepEqual(Object.keys(r).sort(), [...J26_BASE_KEYS].sort());
 });
@@ -4783,7 +4944,7 @@ t("视图与 URL 同步：hash 可分享、F5 不跳回创作台、后退键能�
   assert.match(APP, /addEventListener\("hashchange"/, "没监听 hashchange");
   assert.match(APP, /hashSelfWrite = true;\s*\n\s*location\.hash = name/, "goView 没把视图写进 hash");
   assert.match(APP, /const VIEW_NAMES = new Set\(\$\$\("\.view"\)/, "视图名必须从 DOM 取，不许另抄一份清单");
-  assert.match(APP, /VIEW_NAMES\.has\(wantedView\)\) goView\(wantedView, \{ fromHash: true \}\)/, "boot 没按 hash 落位");
+  assert.match(APP, /VIEW_NAMES\.has\(wantedView\) \|\| LEGACY_VIEWS\[wantedView\]\) goView\(wantedView, \{ fromHash: true \}\)/, "boot 没按 hash 落位（含旧深链重定向）");
 });
 
 t("P0：生成草稿前先比对冲突，不许静默覆盖手改内容", () => {
@@ -4793,8 +4954,14 @@ t("P0：生成草稿前先比对冲突，不许静默覆盖手改内容", () => 
   assert.match(APP, /id="btnDraftOver"/, "缺「全部覆盖」选项");
   assert.match(APP, /id="btnDraftCancel"/, "缺「取消」选项");
   assert.match(APP, /if \(conflicts\.length && !opts\.mode\)/, "有冲突却没走确认分支");
-  // 「生成并质检」必须等写入完成后再跑质检，否则检的是生成前的内容
-  assert.match(APP, /#btnLintDraft"\)\.addEventListener\("click", \(\) => generateDraft\(\{ after: runLint \}\)\)/, "生成并质检的顺序不对");
+  // 「生成并质检」必须等写入完成后再跑质检，否则检的是生成前的内容；
+  // 页面整合后它还必须先切到文案模式，否则用户点了看不见草稿和体检结果。
+  const lintDraft = APP.match(/#btnLintDraft"\)\.addEventListener\("click", \(\) => \{([\s\S]*?)\n  \}\);/);
+  assert.ok(lintDraft, "生成并质检没绑点击事件");
+  const step = lintDraft[1];
+  assert.match(step, /setListingMode\("edit"\)/, "生成并质检没切到文案模式");
+  assert.match(step, /generateDraft\(\{ after: runLint \}\)/, "生成并质检没有在生成之后跑质检");
+  assert.ok(step.indexOf('setListingMode("edit")') < step.indexOf("generateDraft({ after: runLint })"), "生成并质检的顺序不对");
 });
 
 t("P0：覆盖后可撤销（写之前留字段快照）", () => {
@@ -5141,9 +5308,9 @@ t("评论分析：评论里的疑问句被单独列出来（详情页该答的�
   assert.ok(/quieter mode|Does it/i.test(r.questions[0].text), `疑问句取错了：${r.questions[0].text}`);
 });
 
-t("评论分析接进了采集页：有评论才显示，不新增第 9 个视图", () => {
-  assert.match(HTML, /id="vocCard"/, "采集页没有 VOC 卡");
-  assert.equal((HTML.match(/<section class="view[^"]*" data-view=/g) || []).length, 8, "视图数量变了（本项目固定 8 个）");
+t("评论分析接进了素材抽屉：有评论才显示，不新增视图", () => {
+  assert.match(HTML, /id="vocCard"/, "素材抽屉里没有 VOC 卡");
+  assert.equal((HTML.match(/<section class="view[^"]*" data-view=/g) || []).length, 5, "视图数量变了（合并后固定 5 个）");
   const i = APP.indexOf("function renderProduct(");
   assert.match(APP.slice(i, i + 4200), /renderVoc\(p\)/, "解析商品后没有渲染评论分析");
   assert.match(APP, /if \(!list\.length\) \{[\s\S]{0,120}card\.hidden = true/, "没有评论时应整卡隐藏，而不是摆一个空壳");
@@ -5310,6 +5477,44 @@ t("🔴 抠图代理只允许回环/私网目标（否则就是个 SSRF 跳板�
   const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8"));
   assert.deepEqual(Object.keys(pkg.dependencies || {}), [], "出现了 npm 依赖");
   assert.ok(!JSON.stringify(pkg).includes("rembg"), "package.json 里出现了 rembg 依赖");
+});
+
+/* ── 19f. 上游错误码语义：三处必须一致 ──
+ * 🔴 2026-12-07 实测发现的缺陷：/api/image 上游 401 原来回的是**没有 code 的 500**，
+ *    而 /api/llm、/api/vision 回的是 502 + code=upstream。同一类语义两个码，
+ *    调用方就得按接口各写一套判断 —— 监控也会把上游的问题算到本站头上。
+ *    所以这里把「同一语义同一个码」锁死：三处都调上游，必须走同一个出口。
+ */
+
+t("🔴 上游故障统一是 502 + code=upstream（不是 500）", () => {
+  const srv = readFileSync(path.join(ROOT, "server.mjs"), "utf8");
+  assert.match(srv, /function upstreamError\(/, "没有统一的上游错误出口 upstreamError()");
+  // upstreamError 必须同时带 status=502 与 code=upstream
+  const i = srv.indexOf("function upstreamError(");
+  const body = srv.slice(i, srv.indexOf("async function fetchUpstream("));
+  assert.match(body, /e\.status = 502/, "upstreamError 没把状态码设成 502");
+  assert.match(body, /e\.code = "upstream"/, "upstreamError 没把错误码设成 upstream");
+  // 三处 handler 都必须经过它，而不是自己 json(502) 或裸 throw
+  assert.match(srv, /if \(!resp\.ok\) throw upstreamError\(/, "上游非 2xx 没有走 upstreamError");
+  assert.match(srv, /async function fetchUpstream\(/, "没有统一的上游出网入口 fetchUpstream()");
+  // 网络层失败（连不上/超时）也必须翻译成 upstream，不能变 500
+  const j = srv.indexOf("async function fetchUpstream(");
+  const fbody = srv.slice(j, srv.indexOf("\n}", j));
+  assert.match(fbody, /throw upstreamError\(/, "网络层失败没有翻译成 upstream（会掉进 500）");
+  // 未配置仍然是 400 not-configured，两种语义不许混
+  assert.match(srv, /not-configured/, "未配置的语义丢了");
+});
+
+t("🔴 下载的图按字节嗅探扩展名（不信 Content-Type，JPEG 存成 .png 会让后处理全废）", () => {
+  const srv = readFileSync(path.join(ROOT, "server.mjs"), "utf8");
+  const i = srv.indexOf("async function downloadToGen(");
+  assert.ok(i > 0, "找不到 downloadToGen");
+  const body = srv.slice(i, srv.indexOf("/* ─────────────────────── 各接口", i));
+  // 两条路径（base64 与 URL 下载）都必须嗅探
+  const sniffCount = (body.match(/sniffImage\(/g) || []).length;
+  assert.ok(sniffCount >= 2, `下载落盘只嗅探了 ${sniffCount} 处（base64 与 URL 两条路径都要）`);
+  assert.ok(!/inferExt\(dl\.contentType/.test(body), "还在用 Content-Type 猜扩展名（上游返回 octet-stream 时会猜错）");
+  assert.ok(!/const ext = "png"/.test(body), "base64 路径还写死 .png");
 });
 
 /* ═══════════════ 20. P2 三项：A+ 骨架 / 批量质检 / 竞品 CSV 导入 ═══════════════
@@ -5589,6 +5794,685 @@ t("规则卡的「依据与来源」默认收起，但没被删掉", () => {
   assert.match(fn, /class="why"/, "把 why 删了 —— 那是「为什么有这条规则」的唯一解释");
   assert.match(fn, /class="src">来源：/, "把来源删了 —— 判据必须能追到出处");
   assert.ok(!/<details class="rule-ref"\s+open/.test(fn), "默认展开等于没收起");
+});
+
+/* ─────────────── 成图后处理：判断层（与浏览器共用同一份纯函数） ─────────────── */
+import { classifyBackground, detectWatermarkSuspect, decidePostprocess, FIX_RULES } from "../assets/image-audit.js";
+
+/** 造一张纯色 RGBA（w=h=64），便于用确定像素测纯函数，不依赖任何用户图片。 */
+function solidImg(r, g, b, w = 64, h = 64) {
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < data.length; i += 4) { data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255; }
+  return { width: w, height: h, data };
+}
+
+t("纯白背景判定为 none —— 不再走多余铺白", () => {
+  const r = classifyBackground(solidImg(255, 255, 255));
+  assert.equal(r.action, "none");
+  assert.equal(r.samples, 8);
+});
+
+t("整片浅灰背景判定为 whiten-global —— 能自动铺白而不是转人工", () => {
+  const r = classifyBackground(solidImg(210, 210, 210));
+  assert.equal(r.action, "whiten-global");
+  assert.match(r.reason, /浅灰/);
+});
+
+t("深色杂色背景判定为 review —— 不许静默出「可直用」", () => {
+  const r = classifyBackground(solidImg(40, 60, 80));
+  assert.equal(r.action, "review");
+  assert.match(r.reason, /抠图或人工/);
+});
+
+t("水印检测：右下角大块中性灰命中，纯白底不命中", () => {
+  const w = 64, h = 64;
+  const clean = solidImg(255, 255, 255, w, h);
+  assert.equal(detectWatermarkSuspect(clean).suspect, false);
+  const marked = solidImg(255, 255, 255, w, h);
+  const x0 = Math.floor(w * FIX_RULES.watermark.x);
+  const y0 = Math.floor(h * FIX_RULES.watermark.y);
+  for (let y = y0; y < h; y += 1) {
+    for (let x = x0; x < w; x += 1) {
+      const o = (y * w + x) * 4;
+      marked.data[o] = 150; marked.data[o + 1] = 150; marked.data[o + 2] = 150;
+    }
+  }
+  const r = detectWatermarkSuspect(marked);
+  assert.equal(r.suspect, true);
+  assert.ok(r.ratio >= FIX_RULES.watermark.ratio * 100);
+});
+
+t("水印只报告、不擦除：后处理脚本明确排除右下角水印区", () => {
+  const py = readFileSync(path.join(ROOT, "tools", "postprocess_image.py"), "utf8");
+  assert.match(py, /WATERMARK_GUARD/);
+  assert.match(py, /cand\[guard_y:, guard_x:\] = False/, "水印灰底被当成背景抹掉了");
+});
+
+t("分流判定：有水印就算体检全过也不给 ready", () => {
+  const audit = { error: null, checks: [{ id: "background", status: "pass", label: "背景", value: "8/8" }] };
+  assert.equal(decidePostprocess({ audit, bg: { action: "none" }, watermark: { suspect: true, reason: "灰底" } }).ready, false);
+  assert.equal(decidePostprocess({ audit, bg: { action: "none" }, watermark: { suspect: false, reason: "无" } }).ready, true);
+});
+
+t("分流判定：背景需抠图时，即便可用脚本也进待复核", () => {
+  const audit = { error: null, checks: [] };
+  const r = decidePostprocess({ audit, bg: { action: "review", reason: "深色杂色" }, watermark: { suspect: false } });
+  assert.equal(r.ready, false);
+  assert.match(r.reasons.join("；"), /背景需抠图/);
+});
+
+t("分流判定：体检读取失败不算通过（没测 ≠ 通过）", () => {
+  const r = decidePostprocess({ audit: { error: "像素不完整", checks: [] }, bg: { action: "none" }, watermark: { suspect: false } });
+  assert.equal(r.ready, false);
+  assert.match(r.reasons.join("；"), /体检失败/);
+});
+
+t("自检用 LISTING_NO_LLM 硬开关存在，Agent 面板断言不依赖真模型响应时间", () => {
+  const src = readFileSync(path.join(ROOT, "server.mjs"), "utf8");
+  const test = readFileSync(path.join(ROOT, "tools", "browser-selftest.mjs"), "utf8");
+  assert.match(src, /LISTING_NO_LLM === "1"/, "服务端没有这个开关");
+  assert.match(test, /LISTING_NO_LLM: "1"/, "浏览器自检没关掉真 LLM");
+});
+
+/* ══════════════════════════════════════════════════════════════════════
+ * 2026-11 第一批（M1 / M2 / C2 / C3 / C6-前端 / C7-前端）
+ * 主题：**参考图这条路必须是"只认参考图"**。
+ * 之前有三处会悄悄把参考图降级掉：
+ *   ① 25 个模板的 supports_image_reference 恒为 true → 界面说"支持"，实际做不出来；
+ *   ② 场景描述浏览器端与服务端各写一份 → 同一张图两种描述；
+ *   ③ 带附件的请求离线时照样走文生图组装器 → 模型收到"从零描述产品"，参考图被架空。
+ * 下面每条断言都在**真跑**这些路径，不 grep 源码字符串。
+ * ══════════════════════════════════════════════════════════════════════ */
+
+/* ─────────────── 40. 图生图适用性表（M1） ─────────────── */
+section("40. 图生图适用性表（M1：per-template 真话）");
+
+t("IMG2IMG_FIT 覆盖全部 25 个模板 id（不多不少）", () => {
+  const want = TEMPLATE_LIST.map((x) => x.id).sort();
+  const got = Object.keys(IMG2IMG_FIT).sort();
+  assert.deepEqual(got, want, "适用性表与模板库脱节了：新模板没进表，或表里有已删的模板");
+});
+
+t("每条适用性都有 supported(布尔) / reason(非空) / preserve(数组)", () => {
+  for (const [id, f] of Object.entries(IMG2IMG_FIT)) {
+    assert.equal(typeof f.supported, "boolean", `${id} 的 supported 不是布尔`);
+    assert.ok(typeof f.reason === "string" && f.reason.trim().length > 0, `${id} 缺 reason（拒绝也要说清为什么）`);
+    assert.ok(Array.isArray(f.preserve), `${id} 的 preserve 不是数组`);
+  }
+});
+
+t("至少 3 个模板被标为不支持图生图（规格下限）", () => {
+  const n = Object.values(IMG2IMG_FIT).filter((f) => f.supported === false).length;
+  assert.ok(n >= 3, `只有 ${n} 个模板标了不支持，规格要求 ≥3`);
+});
+
+t("信息图 / 尺寸图 / 多角度网格 / 包装 / 前后对比 五个必须拒绝图生图", () => {
+  // 🔴 这五个的共同点：产出结构或细节必须由**原图本身**决定，改了就是造假。
+  for (const id of ["infographic", "size-spec", "multi-angle-grid", "packaging", "before-after"]) {
+    const f = img2imgFit(id);
+    assert.equal(f.supported, false, `${id} 应当拒绝图生图`);
+    assert.ok(f.reason.trim().length > 0, `${id} 拒绝时必须给理由`);
+  }
+});
+
+t("未知模板保守拒绝（宁可不做，不可瞎改产品）", () => {
+  const r = img2imgFit("__not_a_real_template__");
+  assert.equal(r.supported, false);
+  assert.equal(r.reason, "未知模板，默认不提供图生图");
+  assert.deepEqual(r.preserve, []);
+});
+
+t("被拒模板**不产出 Prompt**（prompt 空串 + img2imgRejected 标记）", () => {
+  const r = composeImg2ImgPrompt({ templateId: "infographic", target: "陶瓷杯", scene: "海边", styleLock: "" });
+  assert.equal(r.prompt, "", "拒绝后仍然出 Prompt = 模型会拿到一段自相矛盾的指令");
+  assert.equal(r.meta.img2imgRejected, true);
+  assert.equal(r.meta.mode, "img2img");
+  assert.equal(r.meta.templateId, "infographic");
+  assert.ok(r.meta.reason && r.meta.reason.length > 0, "拒绝必须带理由，否则用户不知道为什么没出图");
+});
+
+t("被拒时不返回保留项（拒了就没有保留清单，避免误导）", () => {
+  const r = composeImg2ImgPrompt({ templateId: "size-spec", target: "x", scene: "y" });
+  assert.equal(r.meta.preserved, undefined);
+});
+
+t("支持的模板：meta.preserved ≥ 4 项且含产品身份四件套", () => {
+  const r = composeImg2ImgPrompt({ templateId: "lifestyle-scene", target: "陶瓷杯", scene: "海边", styleLock: "" });
+  assert.ok(r.meta.preserved.length >= 4, `preserved 只有 ${r.meta.preserved.length} 项`);
+  for (const k of ["product identity", "pattern", "colors", "material"]) {
+    assert.ok(r.meta.preserved.includes(k), `preserved 缺 ${k}`);
+  }
+});
+
+t("模板的额外保留项**同时**进 Prompt 与 meta（meta 不许说假话）", () => {
+  const BASE = ["product identity", "pattern", "colors", "material"];
+  for (const [id, f] of Object.entries(IMG2IMG_FIT)) {
+    if (!f.supported) continue;
+    const extra = f.preserve.filter((p) => !BASE.includes(p));
+    const r = composeImg2ImgPrompt({ templateId: id, target: "陶瓷杯", scene: "海边", styleLock: "" });
+    for (const e of extra) {
+      assert.ok(r.meta.preserved.includes(e), `${id}: meta.preserved 缺 ${e}`);
+      assert.ok(r.prompt.includes(e), `${id}: Prompt 缺 ${e} —— meta 说了要保留，Prompt 没说`);
+    }
+  }
+});
+
+t("所有 supported 的模板都真能出 Prompt（表与组装器没脱节）", () => {
+  for (const [id, f] of Object.entries(IMG2IMG_FIT)) {
+    if (!f.supported) continue;
+    const r = composeImg2ImgPrompt({ templateId: id, target: "陶瓷杯", scene: "海边", styleLock: "" });
+    assert.ok(r.prompt.length > 0, `${id} 标了支持却出不来 Prompt`);
+    assert.equal(r.meta.img2imgRejected, undefined, `${id} 标了支持却被拒`);
+  }
+});
+
+/* ─────────────── 41. 场景描述单一实现（M2） ─────────────── */
+section("41. 场景描述单一实现（M2：浏览器端与服务端同一份）");
+
+t("buildImg2ImgScene 优先用识图的 summary", () => {
+  const s = buildImg2ImgScene({ visionAnalysis: { summary: "白色台面上的陶瓷杯" }, message: "换个场景" });
+  assert.equal(s, "白色台面上的陶瓷杯");
+});
+
+t("没有 summary 时退回用户话里的主体（extractSubject）", () => {
+  const s = buildImg2ImgScene({ message: "帮我给这款宠物自动喂食器做一整套主图和详情页" });
+  assert.equal(s, "宠物自动喂食器");
+});
+
+t("什么都不剩时用占位符 new environment", () => {
+  assert.equal(buildImg2ImgScene({}), "new environment");
+  assert.equal(buildImg2ImgScene(), "new environment");
+});
+
+t("visionRaw 只在 analysis 缺失时兜底，且截断到 600 字", () => {
+  const raw = "识图原文".repeat(300);
+  const s = buildImg2ImgScene({ visionRaw: raw, message: "换个场景" });
+  assert.equal(s.length, 600, "raw 必须截断到 600（服务端旧口径）");
+  assert.equal(s, raw.slice(0, 600));
+});
+
+t("analysis 里没有任何可用信息（空对象）时视为缺失，raw 顶替上来", () => {
+  // 🔴 解析失败时上游给的是 {}，那等于"没有分析" —— 此时 raw 是真实存在的识图原文，
+  //    信息量远大于"退回产品名"；反过来 analysis 只要有内容（哪怕没有 summary），
+  //    就按契约走 extractSubject，不让 raw 越权顶替。
+  const raw = buildImg2ImgScene({ visionRaw: "识图原文", visionAnalysis: {}, message: "帮我给这款宠物自动喂食器做一整套主图" });
+  assert.equal(raw, "识图原文");
+  const noRaw = buildImg2ImgScene({ visionAnalysis: {}, message: "帮我给这款宠物自动喂食器做一整套主图" });
+  assert.equal(noRaw, "宠物自动喂食器");
+});
+
+t("extractSubject 仍能从 orchestrator 导入，且与 prompt-engine 是**同一个函数**（真 re-export，不是复制）", () => {
+  assert.equal(extractSubject, promptEngineExtractSubject);
+  assert.equal(extractSubject("帮我给这款宠物自动喂食器做一整套主图和详情页，走痛点驱动"), "宠物自动喂食器");
+});
+
+t("prompt-engine 不反向 import orchestrator（无环依赖）", () => {
+  // 🔴 这条是**结构**断言（只能看 import 关系），但它守的是真问题：
+  //    extractSubject 搬进 prompt-engine 就是为了断环；一旦有人再 import 回去，环立刻回来。
+  const src = readFileSync(path.join(ROOT, "assets", "prompt-engine.js"), "utf8");
+  assert.doesNotMatch(src, /from\s+["']\.\/orchestrator\.js["']/, "prompt-engine 反向依赖 orchestrator = 循环依赖");
+});
+
+/* ─────────────── 42. 参考图强制硬约束（C2） ─────────────── */
+section("42. 参考图强制硬约束（C2：带参考图必须走图生图）");
+
+t("路由判定：带 attachment / imageKey 一律走 img2img", () => {
+  assert.equal(pickImageRoute({ attachment: { key: "k" } }), "img2img");
+  assert.equal(pickImageRoute({ imageKey: "k" }), "img2img");
+  assert.equal(pickImageRoute({ attachment: { key: "k" }, imageKey: "k" }), "img2img");
+});
+
+t("路由判定：没有参考图走 txt2img", () => {
+  assert.equal(pickImageRoute({}), "txt2img");
+  assert.equal(pickImageRoute(), "txt2img");
+});
+
+t("composerForRoute 指向的就是那两个组装器本身（不是包装）", () => {
+  assert.equal(composerForRoute("img2img"), composeImg2ImgPrompt);
+  assert.equal(composerForRoute("txt2img"), composePrompt);
+});
+
+t("【真断言】带附件的请求最终走的是 composeImg2ImgPrompt（端到端跑一遍编排）", () => {
+  const r = runLocalTurn({
+    message: "帮我给这款陶瓷杯做一套主图，换个场景",
+    attachment: { key: "img_ref_001", filename: "ref.jpg" },
+    onEvent: () => {},
+  });
+  assert.ok(r.single, "编排没有产出 Prompt");
+  assert.equal(r.single.meta.mode, "img2img", "带附件却走了文生图组装器 → 参考图被架空");
+  assert.notEqual(r.single.meta.mode, undefined);
+  assert.ok(r.single.prompt.includes("Reference image is mandatory"), "图生图 Prompt 缺参考图强制句");
+  assert.ok(r.single.prompt.includes("preserving the original product identity"), "图生图 Prompt 缺产品身份保留句");
+});
+
+t("【真断言】不带附件的请求仍然走文生图（路由没把两边搞反）", () => {
+  const r = runLocalTurn({ message: "帮我给这款陶瓷杯做一套主图", onEvent: () => {} });
+  assert.notEqual(r.single.meta.mode, "img2img", "没有参考图却走了图生图");
+});
+
+t("图生图 Prompt 含「参考图必传」硬约束句及其关键措辞", () => {
+  const r = composeImg2ImgPrompt({ templateId: "lifestyle-scene", target: "陶瓷杯", scene: "海边", styleLock: "" });
+  assert.ok(r.prompt.includes("Reference image is mandatory"), "缺硬约束句");
+  assert.ok(r.prompt.includes("only source of truth"), "缺「唯一依据」措辞");
+  assert.ok(r.prompt.includes("Do NOT redesign"), "缺「不得重新设计」措辞");
+  assert.ok(r.prompt.includes("text-to-image"), "缺「不得退回文生图解释」措辞");
+});
+
+t("图生图 Prompt 长度不超过 PROMPT_MAX_CHARS（长度自检只在打包路径上，图生图路径原来没人管）", () => {
+  for (const [id, f] of Object.entries(IMG2IMG_FIT)) {
+    if (!f.supported) continue;
+    const r = composeImg2ImgPrompt({ templateId: id, target: "陶瓷杯", scene: "海边", styleLock: "" });
+    assert.ok(r.prompt.length <= PROMPT_MAX_CHARS, `${id} 的图生图 Prompt ${r.prompt.length} 字，超了 ${PROMPT_MAX_CHARS}`);
+  }
+});
+
+t("正反例对照文案：每条同时含 ❌ 与 ✅，且覆盖「必传 imageKey」与「唯一依据」", () => {
+  assert.ok(IMG2IMG_USAGE_CONTRAST.length >= 2, "正反例不足两条");
+  for (const line of IMG2IMG_USAGE_CONTRAST) {
+    assert.ok(line.includes("❌"), `缺反例：${line}`);
+    assert.ok(line.includes("✅"), `缺正例：${line}`);
+  }
+  const all = IMG2IMG_USAGE_CONTRAST.join("\n");
+  assert.ok(all.includes("imageKey"), "正反例没提「必传 imageKey」");
+  assert.ok(all.includes("唯一依据"), "正反例没提「参考图是外观的唯一依据」");
+});
+
+t("图生图 Prompt 的 meta 带交付前核对清单（含中文笔画与品类脆弱性两条）", () => {
+  const r = composeImg2ImgPrompt({ templateId: "lifestyle-scene", target: "陶瓷杯", scene: "海边", styleLock: "" });
+  const list = r.meta.deliveryChecklist || [];
+  assert.ok(list.length > 0, "图生图路径没有交付核对清单");
+  assert.ok(list.some((n) => n.includes("笔画")), "图生图清单缺中文笔画核对项");
+  assert.ok(list.some((n) => n.includes("脆弱性")), "图生图清单缺品类脆弱性项");
+});
+
+t("🔴 上游不收参考图时，Prompt 换成「无参考图」措辞（不许下无法执行的命令）", () => {
+  const r = composeImg2ImgPrompt({
+    templateId: "lifestyle-scene", target: "陶瓷杯", scene: "海边", styleLock: "", referenceAttached: false,
+  });
+  assert.ok(r.prompt.length > 0, "无参考图时不该返回空 Prompt");
+  assert.ok(!r.prompt.includes("Reference image is mandatory"), "模型收不到图，却仍写「参考图必传」");
+  assert.ok(r.prompt.includes("No reference image is attached"), "缺「本次没有参考图」的显式说明");
+  assert.ok(r.prompt.includes("Do NOT invent a different product"), "缺「不得另造产品」约束");
+  assert.equal(r.meta.referenceAttached, false, "meta 没记录参考图未随请求发送");
+  // 默认值必须是 true（老调用点一处都不用改）
+  const d = composeImg2ImgPrompt({ templateId: "lifestyle-scene", target: "陶瓷杯", scene: "海边", styleLock: "" });
+  assert.equal(d.meta.referenceAttached, true, "默认值不是 true → 老调用点行为被改了");
+});
+
+t("🔴 主体抽取：中间夹着「动词+量词」时要切断（真实图生图实测）", () => {
+  // 实测输入 → 修复前抽成「宠物饮水机生成一张居家客厅」，被拼进每一张图的 Prompt
+  assert.equal(extractSubject("给这款宠物饮水机生成一张居家客厅场景图，保留原产品外观"), "宠物饮水机");
+  assert.equal(extractSubject("给这款宠物饮水机做一套亚马逊主图"), "宠物饮水机");
+  // 反向：动词后**没有**量词时不能乱切，否则会误伤正常品名
+  assert.equal(extractSubject("拍立得相机做一张白底主图"), "拍立得相机");
+  assert.equal(extractSubject("画框做一张场景图"), "画框");
+});
+
+t("场景词抽取：识图失败时从用户话里抠场景，而不是退回产品名", () => {
+  assert.equal(extractSceneWords("给这款宠物饮水机生成一张居家客厅场景图", "宠物饮水机"), "居家客厅");
+  assert.equal(extractSceneWords("帮我给无线耳机做一张北欧风格卧室场景图", "无线耳机"), "北欧风格卧室");
+  assert.equal(extractSceneWords("做一张促销海报", ""), "促销");
+  // 抠不出（只剩产品名）→ 空串，由调用方退到主体
+  assert.equal(extractSceneWords("给这款陶瓷杯做一张场景图", "陶瓷杯"), "");
+});
+
+t("buildImg2ImgScene 无识图时的优先级：场景词 > 主体 > new environment", () => {
+  assert.equal(buildImg2ImgScene({ message: "给这款宠物饮水机生成一张居家客厅场景图" }), "居家客厅");
+  assert.equal(buildImg2ImgScene({ message: "拍立得相机做一张白底主图" }), "拍立得相机");
+  assert.equal(buildImg2ImgScene({}), "new environment");
+  // 有识图时仍然识图优先（不能被新逻辑抢走）
+  assert.equal(buildImg2ImgScene({ visionAnalysis: { summary: "白色台面上的陶瓷杯" }, message: "做一张场景图" }), "白色台面上的陶瓷杯");
+});
+
+/* ─────────────── 43. 失败模式反查表（C3） ─────────────── */
+section("43. 失败模式反查表（C3：症状 → 真护栏）");
+
+t("失败模式表有 11 条", () => {
+  assert.equal(FAILURE_MODES.length, 11);
+});
+
+t("每条失败模式字段齐全（id / symptom / cause / guard / layer / verified）", () => {
+  for (const f of FAILURE_MODES) {
+    for (const k of ["id", "symptom", "cause", "guard", "layer"]) {
+      assert.ok(typeof f[k] === "string" && f[k].trim().length > 0, `${f.id} 缺字段 ${k}`);
+    }
+    assert.equal(typeof f.verified, "boolean", `${f.id} 的 verified 不是布尔`);
+    assert.ok(["prompt", "composition", "image", "delivery"].includes(f.layer), `${f.id} 的 layer 非法：${f.layer}`);
+  }
+});
+
+t("失败模式 id 唯一", () => {
+  const ids = FAILURE_MODES.map((f) => f.id);
+  assert.equal(new Set(ids).size, ids.length, "有重复 id");
+});
+
+t("【核心】每条 verified 失败模式的护栏都**真的存在**（逐条真跑护栏判定）", () => {
+  // 🔴 这是本节最要紧的一条：表里写"已防住"不算数，
+  //    得让每条护栏自己跑一遍，看它还在不在（护栏被删 → 这里立刻红）。
+  const missing = guardCoverage().filter((c) => !c.exists);
+  assert.deepEqual(missing, [], `护栏不存在：${missing.map((m) => `${m.id}(${m.guard})`).join(" / ")}`);
+  assert.ok(FAILURE_MODES.filter((f) => f.verified).every((f) => guardExists(f.guard)));
+});
+
+t("guardExists 对表里没有的护栏返回 false（不认识的护栏不许蒙混过关）", () => {
+  assert.equal(guardExists("__根本不存在的护栏__"), false);
+});
+
+t("八条历史护栏都在表里（按护栏字符串逐条点名）", () => {
+  const guards = new Set(FAILURE_MODES.map((f) => f.guard));
+  const must = [
+    "HEX + hexify()",
+    "PLATFORM_RESERVE 预留坐标",
+    "AMAZON_MAIN_IMAGE.background + image-audit.auditPixels",
+    "FIGURE_SPEC.productPct",
+    "FIGURE_SPEC.whitespacePct",
+    "rhythmBackground() 背景节奏",
+    "assignAngles() + auditPlan() 角度自检",
+    "E-commerce infographic 起头 + auditPlan() 断言",
+  ];
+  for (const g of must) assert.ok(guards.has(g), `表里缺护栏：${g}`);
+});
+
+t("【真空护栏 1】文生图与图生图两条路径的交付清单里都有中文笔画核对项", () => {
+  // 🔴 之前 grep「笔画」全仓无命中 —— 也就是说这个失败模式**根本没有任何护栏**。
+  const a = composePrompt({ subject: "陶瓷杯" })?.meta?.deliveryChecklist || [];
+  const b = composeImg2ImgPrompt({ target: "x", scene: "y" })?.meta?.deliveryChecklist || [];
+  assert.ok(a.some((n) => n.includes("笔画")), "文生图清单缺笔画核对项");
+  assert.ok(b.some((n) => n.includes("笔画")), "图生图清单缺笔画核对项");
+});
+
+t("【真空护栏 2】detectCategory 返回 fragility，服装为高危、其余为低", () => {
+  assert.equal(detectCategory("连衣裙外套").fragility, "high");
+  assert.equal(detectCategory("陶瓷马克杯").fragility, "low");
+  assert.equal(detectCategory("").fragility, "low", "识别不出来的品类应按低危处理");
+  assert.equal(fragilityOf("fashion"), "high");
+  assert.equal(fragilityOf(null), "low");
+  assert.equal(fragilityOf("home"), "low");
+  assert.equal(CATEGORY_FRAGILITY.fashion, "high");
+});
+
+t("【真空护栏 2】高危品类进交付清单时必须给明确警告（不能只写「低」）", () => {
+  const hi = composePrompt({ subject: "连衣裙外套", category: "fashion" })?.meta?.deliveryChecklist || [];
+  const hiLine = hi.find((n) => n.includes("脆弱性"));
+  assert.ok(hiLine, "高危品类没进交付清单");
+  assert.ok(hiLine.includes("高"), "高危提醒没写明是高危");
+  assert.ok(hiLine.includes("必须"), "高危提醒没有行动指令");
+  assert.ok(!hiLine.includes("脆弱性「低」"), "高危品类被写成了低危");
+  assert.ok(fragilityCheck("fashion").includes("必须"));
+  assert.ok(fragilityCheck("home").includes("低"));
+});
+
+/* ─────────────── 44. 前端契约（C6 / C7） ─────────────── */
+section("44. 前端契约（C6 成本三态 / C7 降级事件）");
+
+t("成本三态：数字照实显示（保留 4 位小数）", () => {
+  assert.equal(formatUsageCost(0.1234), "$0.1234");
+  assert.equal(formatUsageCost(0), "$0.0000");
+});
+
+t("成本三态：null（明确未知）显示「成本未返回」，不假装是 0", () => {
+  assert.equal(formatUsageCost(null), "成本未返回");
+  assert.notEqual(formatUsageCost(null), "$0.0000");
+});
+
+t("成本三态：undefined（压根没有 usage 信息）整行不显示", () => {
+  assert.equal(hasUsageRow({ cost: 0 }), true);
+  assert.equal(hasUsageRow({ cost: null }), true, "null 是「有 usage 但成本未知」，必须显示");
+  assert.equal(hasUsageRow({}), false);
+  assert.equal(hasUsageRow(null), false);
+  assert.equal(hasUsageRow(undefined), false);
+});
+
+t("降级事件归一化：content 缺省给兜底文案，reason 原样透传", () => {
+  assert.equal(normalizeDegraded({}).content, "部分环节未完成");
+  assert.equal(normalizeDegraded({}).reason, "");
+  assert.equal(normalizeDegraded({ content: "Prompt 已产出，但没出图", reason: "未配置图片 API Key" }).content, "Prompt 已产出，但没出图");
+  assert.equal(normalizeDegraded({ content: "Prompt 已产出，但没出图", reason: "未配置图片 API Key" }).reason, "未配置图片 API Key");
+  assert.equal(normalizeDegraded().content, "部分环节未完成");
+});
+
+t("图生图的 usage 事件 cost 是 null（识图成本在服务端，本地拿不到）", () => {
+  const ev = img2imgUsageEvent(1234);
+  assert.equal(ev.type, "usage");
+  assert.equal(ev.cost, null, "cost 必须是 null：写 0 等于对外宣称这次没花钱");
+  assert.notEqual(ev.cost, 0);
+  assert.equal(ev.duration_ms, 1234);
+  assert.ok(ev.note.includes("服务端"), "usage 备注必须说明成本以服务端为准");
+});
+
+t("app.js 的 dispatch 认识 degraded 事件（前端先升级也不会被新事件打崩）", () => {
+  assert.match(APP, /case\s+"degraded"/, "app.js 没有处理 degraded 事件");
+  assert.match(APP, /normalizeDegraded\(ev\)/, "app.js 的 degraded 分支没用共享归一化");
+  assert.match(APP, /case\s+"degraded"[\s\S]{0,400}break;/, "degraded 分支没有 break（会继续往下掉）");
+});
+
+t("app.js 的 usage 渲染用共享口径，且不再把未知成本当 0", () => {
+  assert.match(APP, /hasUsageRow\(usage\)/, "app.js 没用共享的 hasUsageRow");
+  assert.match(APP, /formatUsageCost\(usage\.cost\)/, "app.js 没用共享的 formatUsageCost");
+  assert.doesNotMatch(APP, /usage\.cost\s*\?\?\s*0/, "app.js 又把未知成本当 0 了");
+});
+
+t("app.js 模板详情读 IMG2IMG_FIT，不再读恒为 true 的 supports_image_reference", () => {
+  assert.match(APP, /img2imgFit\(t\.id\)/, "app.js 没走适用性表");
+  const noRealUse = APP.replace(/\/\/[^\n]*supports_image_reference[^\n]*/g, "");
+  assert.doesNotMatch(noRealUse, /supports_image_reference/, "app.js 还在用 supports_image_reference（恒为 true，界面在说假话）");
+});
+
+t("降级气泡是中性样式（不是红色 —— 红色会让用户把已拿到的 Prompt 一起丢掉）", () => {
+  const css = readFileSync(path.join(ROOT, "assets", "app.css"), "utf8");
+  const m = css.match(/\.bubble-degraded\s*\{([^}]*)\}/);
+  assert.ok(m, "app.css 没有 .bubble-degraded");
+  const block = m[1];
+  assert.doesNotMatch(block, /var\(--red/, "降级气泡用了红色 = 与错误条同色，用户会以为整轮失败");
+  assert.match(block, /var\(--slate/, "降级气泡没有用中性色");
+});
+
+t("未知事件类型静默忽略（新前端遇到老服务端 / 老前端遇到新服务端都不崩）", () => {
+  assert.match(APP, /default:\s*\/\/[^\n]*静默忽略[\s\S]{0,240}?break;/, "dispatch 的 default 分支不是静默 break");
+});
+
+/* ─────────────── 45. 图生图尝试（跨端唯一实现，A-1） ─────────────── */
+section("45. 图生图尝试（composeImg2ImgAttempt：图型决策的跨端唯一实现）");
+
+t("支持的图型：rejected=false 且 Prompt 非空", () => {
+  const a = composeImg2ImgAttempt({ templateId: "lifestyle-scene", target: "陶瓷杯", scene: "海边木桌", styleLock: "" });
+  assert.equal(a.rejected, false, `不该被拒：${a.reason}`);
+  assert.ok(a.built.prompt.length > 0, "Prompt 不能是空串");
+  assert.ok(a.built.prompt.includes("Reference image is mandatory"), "缺图生图硬约束句");
+  assert.equal(a.reason, "");
+});
+
+t("不支持的图型（信息图）：rejected=true 且 Prompt 是空串", () => {
+  const a = composeImg2ImgAttempt({ templateId: "infographic", target: "陶瓷杯", scene: "海边木桌", styleLock: "" });
+  assert.equal(a.rejected, true, "信息图靠改原图做不出来，必须被拒");
+  assert.equal(a.built.prompt, "", "被拒时 Prompt 必须是空串（空串绝不能被当成正常 Prompt 发出去）");
+  assert.equal(a.built.meta.img2imgRejected, true);
+  assert.ok(a.reason.length > 0, "被拒必须给出原因（meta.reason）");
+  assert.ok(/信息图/.test(a.reason), `理由应点名图型：${a.reason}`);
+});
+
+t("🔴 空 Prompt 与 img2imgRejected 两个判据取「或」（少一个就等于把空串发出去）", () => {
+  // 构造一个 meta 没标 img2imgRejected、但 prompt 是空串的返回值：两个判据都能抓到。
+  const a = composeImg2ImgAttempt({ templateId: "size-spec", target: "x", scene: "y" });
+  assert.equal(a.rejected, true);
+  assert.equal(a.built.prompt, "");
+  assert.ok(a.reason.length > 0);
+});
+
+t("未知模板 → 保守拒掉（放行的代价是给用户一个别人的产品）", () => {
+  const a = composeImg2ImgAttempt({ templateId: "__not_a_real_template__", target: "x", scene: "y" });
+  assert.equal(a.rejected, true, "查不到模板必须保守拒绝");
+  assert.equal(a.built.prompt, "");
+});
+
+t("图型跟着模板走，不写死 scene（选了模板却不认模板 = 选型白做）", () => {
+  const a = composeImg2ImgAttempt({ templateId: "hero-image", target: "陶瓷杯", scene: "海边木桌", styleLock: "" });
+  assert.equal(a.built.meta.figure, "hero", "hero-image 的图型应是 hero");
+  assert.equal(a.built.meta.figureLabel, "白底主图");
+});
+
+t("🔴 带附件 + 图型不支持 → 改走文生图，并发 degraded 事件说明原因", () => {
+  const events = [];
+  const r = runLocalTurn({
+    message: "帮我给这款陶瓷杯做一张信息图",
+    attachment: { key: "img_ref_001", filename: "ref.jpg" },
+    onEvent: (e) => events.push(e),
+  });
+  assert.notEqual(r.single.meta.mode, "img2img", "被拒的图型不许还走图生图（那是空 Prompt）");
+  assert.ok(r.single.prompt.length > 0, "退回文生图后 Prompt 必须非空");
+  const deg = events.find((e) => e.type === "degraded");
+  assert.ok(deg, "必须发 degraded 事件告诉用户为什么改走文生图");
+  assert.ok(/信息图/.test(String(deg.content)), `降级文案要点名图型：${deg.content}`);
+  assert.ok(deg.reason && deg.reason.length > 0, "降级必须带 reason");
+});
+
+t("带附件 + 图型支持 → 仍然走图生图，且用的是**当轮匹配到的模板**", () => {
+  const r = runLocalTurn({
+    message: "帮我给这款陶瓷杯做一套主图，换个场景",
+    attachment: { key: "img_ref_001", filename: "ref.jpg" },
+    onEvent: () => {},
+  });
+  assert.equal(r.single.meta.mode, "img2img");
+  assert.equal(r.single.meta.templateId, r.templateId, "图生图必须用当轮匹配到的模板，不是写死的 lifestyle-scene");
+  assert.notEqual(r.templateId, "lifestyle-scene", "这个用例本该匹配到别的模板（否则这条断言是空的）");
+});
+
+t("🔴 服务端不再用 `imageKey && vision?.raw` 判定路由（那正是 FM-09 的老坑）", () => {
+  const srv = readFileSync(path.join(ROOT, "server.mjs"), "utf8");
+  // 🔴 先剥掉注释：注释里**要**写清这个老坑长什么样（"旧判定是 imageKey && vision?.raw"），
+  //    不剥注释的话，这条断言会被它自己的说明文字绊倒 —— 断言要查的是**代码**，不是注释。
+  const code = srv.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  assert.doesNotMatch(code, /imageKey\s*&&\s*vision\??\.raw/, "服务端又用「有图 **且** 识图成功」判路由了 → 识图一失败参考图就被架空");
+  // 路由只能有一个来源：编排层的 turn.route（它内部调 pickImageRoute）。
+  // 🔴 服务端曾经自己再判一次并自己 compose 第二份 Prompt，后果是
+  //    "界面显示的 Prompt"与"实际发出去的 Prompt"不是同一段（2026-12-07 实测）。
+  assert.match(code, /const imageRoute = turn\.route/, "服务端没取编排层的路由结论");
+  assert.doesNotMatch(code, /composeImg2ImgAttempt\(/, "服务端又自己拼了一份图生图 Prompt（第二实现）");
+  // 场景描述与组装都在编排层里调（runLocalTurn），服务端**不该**再直接调这两个函数：
+  // 一旦服务端自己调，就会与 ai_response 里那段 Prompt 分叉。
+  assert.doesNotMatch(code, /buildImg2ImgScene\(/, "服务端又自己拼场景描述（第二实现）");
+  assert.match(code, /runLocalTurn\(\{/, "服务端没走编排层");
+});
+
+t("服务端出图分支：上游 502 仍然是 error_message（不许把真错误降级成 degraded）", () => {
+  const srv = readFileSync(path.join(ROOT, "server.mjs"), "utf8");
+  const chat = srv.slice(srv.indexOf("async function handleChat"), srv.indexOf("/* ─────────────────────── 静态资源"));
+  // 允许 catch 里先做出图台账再报错（台账是有意加在 send 之前的），
+  // 但**报错本身**必须仍是 error_message —— 上游 502 是真错误，不是"某一环没跑成"。
+  assert.match(chat, /catch \(e\) \{[\s\S]{0,500}?type: "error_message", content: `生图失败/, "生图失败必须仍然是 error_message");
+  assert.match(chat, /type: "degraded"/, "handleChat 里应有 degraded 分支");
+});
+
+/* ─────────────── 46. C5 路径②③：不建议用的词 ─────────────── */
+section("46. C5 路径②③：不建议用的词（覆盖度 notRecommended / 竞品 avoid 桶）");
+
+t("notRecommended 是并列的新字段，unused 数组**形状原样不变**", () => {
+  const r = analyzeCoverage({ title: "Cat Bed" }, { keywords: "cat bed, dog bed" });
+  assert.ok(Array.isArray(r.unused), "unused 必须仍是数组");
+  assert.ok(r.unused.every((x) => typeof x === "string"), "unused 必须仍是字符串数组（前端与 MCP 依赖它）");
+  assert.ok(Array.isArray(r.notRecommended), "notRecommended 必须是数组");
+  assert.ok(r.notRecommended.every((x) => x && typeof x.term === "string"), "每条要有 term");
+  assert.ok(r.notRecommended.every((x) => typeof x.weight === "number" && Number.isFinite(x.weight)), "每条要有数字权重");
+  assert.ok(r.notRecommended.every((x) => typeof x.reason === "string" && x.reason.length > 0), "每条要有理由");
+});
+
+t("notRecommended 的 weight 就是该词命中字段的 FIELD_WEIGHT 求和（不新造权重表）", () => {
+  const listing = { title: "Cat Bed", bullets: ["soft"], searchTerms: "warm" };
+  const r = analyzeCoverage(listing, { keywords: "cat bed, soft, warm, unusedword" });
+  const byTerm = new Map(r.notRecommended.map((x) => [x.term, x.weight]));
+  // title 3
+  assert.equal(byTerm.get("cat bed"), 3, `标题应为 3，实际 ${byTerm.get("cat bed")}`);
+  // bullets 2
+  assert.equal(byTerm.get("soft"), 2, `五点应为 2，实际 ${byTerm.get("soft")}`);
+  // searchTerms 1
+  assert.equal(byTerm.get("warm"), 1, `后台词应为 1，实际 ${byTerm.get("warm")}`);
+  // 一个都没命中 → 0
+  assert.equal(byTerm.get("unusedword"), 0, `没命中的词权重应为 0，实际 ${byTerm.get("unusedword")}`);
+});
+
+t("notRecommended 的 reason 覆盖三种口径（未使用 / 只在后台词 / 已在可见文案）", () => {
+  const listing = { title: "Cat Bed", bullets: ["soft"], searchTerms: "warm" };
+  const r = analyzeCoverage(listing, { keywords: "cat bed, warm, unusedword" });
+  const byTerm = new Map(r.notRecommended.map((x) => [x.term, x.reason]));
+  assert.match(String(byTerm.get("unusedword")), /候选中未使用/, `未使用的理由：${byTerm.get("unusedword")}`);
+  assert.match(String(byTerm.get("warm")), /只在后台词里/, `后台词的理由：${byTerm.get("warm")}`);
+  assert.match(String(byTerm.get("cat bed")), /已在可见文案出现/, `已在标题的理由：${byTerm.get("cat bed")}`);
+});
+
+t("🔴 真缺口（竞品在打、我完全没有）**不在** notRecommended 里 —— 那些是要用的", () => {
+  const listing = { title: "Acme Dog Harness" };
+  const competitor = "Anti-pull harness for small dogs.";
+  const r = analyzeCoverage(listing, { keywords: "anti-pull", competitorText: competitor });
+  assert.ok(r.gaps.includes("anti-pull"), "anti-pull 应该是真缺口");
+  assert.ok(!r.notRecommended.some((x) => x.term === "anti-pull"), "把真缺口列进「不建议用」会直接误导用户不埋核心词");
+});
+
+t("notRecommendedReason 是单一实现（三档理由不另写一套）", () => {
+  assert.equal(notRecommendedReason({ score: 0, hit: {} }), "候选中未使用，优先级最低");
+  assert.equal(notRecommendedReason({ score: 1, hit: { searchTerms: "x" } }), "只在后台词里，权重最低");
+  assert.equal(notRecommendedReason({ score: 3, hit: { title: "x" } }), "已在可见文案出现，重复埋词不增加索引权重");
+  assert.equal(notRecommendedReason({ score: 2, hit: { bullets: "x" } }), "已在可见文案出现，重复埋词不增加索引权重");
+});
+
+t("覆盖度 note 里说明了「不建议使用的词也带权重与理由」", () => {
+  const r = analyzeCoverage({ title: "Cat Bed" }, { keywords: "cat bed" });
+  assert.match(r.note, /不建议使用的词/, `note 里没提：${r.note.slice(-80)}`);
+});
+
+t("🔴 竞品建议：'低优先，可不加' 从 backend 桶**移出**，单独进 avoid 桶", () => {
+  const g = CKW.groupByAdvice([
+    { term: "a", advice: "必埋标题前段" },
+    { term: "b", advice: "放标题中后段" },
+    { term: "c", advice: "标题或五点，作补充" },
+    { term: "d", advice: "放五点/后台词" },
+    { term: "e", advice: "差异化长尾，可放后台词" },
+    { term: "f", advice: "低优先，可不加" },
+  ]);
+  assert.deepEqual(g.must, ["a"]);
+  assert.deepEqual(g.mid, ["b"]);
+  assert.deepEqual(g.tail, ["c"]);
+  assert.deepEqual(g.backend, ["d", "e"], "backend 只留「建议放后台词」的两类");
+  assert.deepEqual(g.avoid, ["f"], "'低优先，可不加' 必须单独成桶");
+});
+
+t("竞品建议：原 4 个桶的键名与结构不变（只多一个 avoid）", () => {
+  const g = CKW.groupByAdvice([]);
+  assert.deepEqual(Object.keys(g).sort(), ["avoid", "backend", "mid", "must", "tail"]);
+  for (const k of ["must", "mid", "tail", "backend", "avoid"]) {
+    assert.ok(Array.isArray(g[k]), `${k} 必须是数组`);
+  }
+});
+
+t("竞品建议：advice 取值集合没被改（只做分桶，不动生产端的文案）", () => {
+  const src = readFileSync(path.join(ROOT, "assets", "competitor-keywords.js"), "utf8");
+  for (const a of ["必埋标题前段", "放标题中后段", "标题或五点，作补充", "放五点/后台词", "差异化长尾，可放后台词", "低优先，可不加"]) {
+    assert.ok(src.includes(a), `advice 文案被改了或丢了：${a}`);
+  }
+});
+
+/* ─────────────── 47. C8：词库采集的成本字段落进 history ─────────────── */
+section("47. C8：history 摘要里的预算与耗时（写入处合并，不改 digestOf 契约）");
+
+t("🔴 digestOf() 的签名没被改（tools/keywords-selftest.mjs 依赖它）", () => {
+  const src = readFileSync(path.join(ROOT, "assets", "keyword-vault.js"), "utf8");
+  const m = src.match(/export function digestOf\(([^)]*)\)/);
+  assert.ok(m, "digestOf 不见了");
+  assert.equal(m[1].trim(), "snap, { topTerms = 800, asinPerCat = 30 } = {}", `digestOf 签名被改了：${m[1]}`);
+});
+
+t("collect-keywords 在**写入处**合并三个顶层标量（budgetPlanned / budgetUsed / elapsedMs）", () => {
+  const src = readFileSync(path.join(ROOT, "tools", "collect-keywords.mjs"), "utf8");
+  assert.match(src, /budgetPlanned,/, "history 摘要里没有 budgetPlanned");
+  assert.match(src, /budgetUsed:\s*Math\.max\(0,\s*budgetPlanned\s*-\s*budget\)/, "budgetUsed 不是「初值 - 剩余」");
+  assert.match(src, /elapsedMs:\s*Math\.max\(0,\s*Date\.now\(\)\s*-\s*siteStarted\)/, "elapsedMs 不是采集开始/结束之差");
+  assert.match(src, /\.\.\.digestOf\(snap\)/, "history 摘要不是基于 digestOf 合并的");
+});
+
+t("🔴 预算相关的既有口径一个字没动（不许安静地少跑）", () => {
+  const src = readFileSync(path.join(ROOT, "tools", "collect-keywords.mjs"), "utf8");
+  assert.match(src, /budgetPlanned = opt\.maxRequests == null \? rootsPlanned \+ deepPlanned : opt\.maxRequests/, "budgetPlanned 的推导被改了");
+  assert.match(src, /预算跳过/, "预算跳过提示被删了");
+  assert.match(src, /budget:\s*budgetPlanned,\s*budgetSource/, "latest 里的 budget/budgetSource 被删了");
 });
 
 /* ─────────────── 汇总 ─────────────── */

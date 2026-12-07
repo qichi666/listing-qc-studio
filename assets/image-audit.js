@@ -305,3 +305,102 @@ export async function auditImageBlob(blob, opts = {}) {
   }
   return combineAudit(auditPixels({ width: w, height: h, data }, { sourceWidth: srcW, sourceHeight: srcH }), metaChecks);
 }
+
+/* ───────────────── 成图后处理：判断层（Node / 浏览器共用） ─────────────────
+ * 🔴 像素判断只允许在这一份文件里。Python 脚本 tools/postprocess_image.py
+ *    只执行这里拍板的 action，不自己"看着办"，服务端也不再写第二套阈值。
+ */
+
+export const FIX_RULES = {
+  /** 右下角水印区（比例坐标）：智谱 GLM-Image 的「AI生成」灰底白字落在这里 */
+  watermark: { x: 0.75, y: 0.86, grayMin: 120, grayMax: 200, spread: 10, ratio: 0.08 },
+  /** 整片浅灰/近白背景：可以整体铺白，不必走抠图服务 */
+  globalBg: { min: 190, spread: 25 },
+};
+
+const clampIndex = (v, max) => Math.min(max - 1, Math.max(0, Math.round(v)));
+
+/** 取 8 个采样点（与 auditPixels 同一套点），返回 RGBA。 */
+function sampleRGBA(img) {
+  const w = Number(img && img.width) || 0;
+  const h = Number(img && img.height) || 0;
+  const data = img && img.data;
+  if (!w || !h || !data || data.length < w * h * 4) return [];
+  return samplePoints(w, h).map((p) => {
+    const o = p.offset;
+    return { label: p.label, r: data[o], g: data[o + 1], b: data[o + 2] };
+  });
+}
+
+/**
+ * 背景处理动作：**只判断，不改图**。
+ *   none          已经是纯白，只需统一构图
+ *   whiten-global 整片浅灰/近白且中性色 → 铺白（不会把白色商品一并抹掉，连通性由 Python 端保证）
+ *   whiten-local  部分采样点已近白 → 局部铺白
+ *   review        背景复杂，必须走抠图或人工，不许静默出"可直用"
+ */
+export function classifyBackground(img) {
+  const samples = sampleRGBA(img);
+  if (!samples.length) return { action: "review", reason: "像素数据不完整，无法判断背景", samples: 0 };
+  const near = samples.filter((s) => isNearWhite(s.r, s.g, s.b)).length;
+  const allLight = samples.every((s) => Math.min(s.r, s.g, s.b) >= FIX_RULES.globalBg.min);
+  const allNeutral = samples.every((s) => Math.max(s.r, s.g, s.b) - Math.min(s.r, s.g, s.b) <= FIX_RULES.globalBg.spread);
+  if (near === samples.length) return { action: "none", reason: "8/8 采样点接近纯白", samples: near };
+  if (allLight && allNeutral) {
+    return { action: "whiten-global", reason: `整片浅灰/中性背景（最暗 ${Math.min(...samples.map((s) => Math.min(s.r, s.g, s.b)))}）`, samples: near };
+  }
+  if (near >= Math.ceil(samples.length / 2)) {
+    return { action: "whiten-local", reason: `${near}/${samples.length} 采样点近白，按局部背景铺白`, samples: near };
+  }
+  return { action: "review", reason: `背景采样 ${near}/${samples.length} 近白，且不是中性浅灰；需抠图或人工`, samples: near };
+}
+
+/**
+ * 水印线索：右下角大块"中性灰底 + 白字"（智谱默认水印形状）。
+ * 🔴 只报告 suspect，不擦除、不润色 —— 去水印要走服务商的免责声明流程。
+ * 误判方向是保守的：灰底商品落在右下角也会被标出，结果只是进人工复核，不会误放行。
+ */
+export function detectWatermarkSuspect(img) {
+  const w = Number(img && img.width) || 0;
+  const h = Number(img && img.height) || 0;
+  const data = img && img.data;
+  const rule = FIX_RULES.watermark;
+  if (!w || !h || !data || data.length < w * h * 4) {
+    return { suspect: false, ratio: 0, reason: "像素不足，未判水印", region: null };
+  }
+  const x0 = clampIndex(w * rule.x, w);
+  const y0 = clampIndex(h * rule.y, h);
+  let gray = 0;
+  let total = 0;
+  for (let y = y0; y < h; y += 1) {
+    for (let x = x0; x < w; x += 1) {
+      const o = (y * w + x) * 4;
+      const mn = Math.min(data[o], data[o + 1], data[o + 2]);
+      const mx = Math.max(data[o], data[o + 1], data[o + 2]);
+      if (mn >= rule.grayMin && mx <= rule.grayMax && mx - mn <= rule.spread) gray += 1;
+      total += 1;
+    }
+  }
+  const ratio = total ? gray / total : 0;
+  return {
+    suspect: ratio >= rule.ratio,
+    ratio: round(ratio * 100, 2),
+    reason: ratio >= rule.ratio
+      ? `右下 ${Math.round((1 - rule.x) * 100)}%×${Math.round((1 - rule.y) * 100)}% 区域中性灰占 ${round(ratio * 100, 2)}%（阈值 ${rule.ratio * 100}%）`
+      : "右下角未见大块中性灰水印底",
+    region: [x0, y0, w, h],
+  };
+}
+
+/** 把体检结论、背景动作、水印线索合成"能不能直接用"的最终判定。 */
+export function decidePostprocess({ audit, bg, watermark, actionAvailable = true } = {}) {
+  const reasons = [];
+  if (!audit || audit.error) reasons.push("成图体检失败");
+  if (bg && bg.action === "review") reasons.push(`背景需抠图：${bg.reason}`);
+  if (!actionAvailable && bg && bg.action !== "none") reasons.push("后处理脚本不可用");
+  if (watermark && watermark.suspect) reasons.push(`水印未处理：${watermark.reason}`);
+  const checkFail = (audit && audit.checks || []).filter((c) => c.status === "fail").map((c) => `${c.label}：${c.value}`);
+  reasons.push(...checkFail);
+  const hints = (audit && audit.checks || []).filter((c) => c.status === "hint" || c.status === "warn").map((c) => `${c.label}：${c.value}`);
+  return { ready: reasons.length === 0, reasons, hints };
+}

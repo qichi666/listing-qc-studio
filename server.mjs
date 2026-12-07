@@ -43,21 +43,28 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import crypto from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 // zlib 只在打包下载那一条路径上用得到，且 wrap 在 assets/zip.js 里做了运行时可探测，
 // 所以这里不需要再引 child_process 之类的东西（原来那个 execFileSync 是死导入）。
 
 import {
-  composeImg2ImgPrompt, TEMPLATES, PIXEL_TO_RATIO, resolveSendSize,   // 其余编排能力一律走 orchestrator，不在服务端重写
+  // 🔴 图生图的**判定与组装**只有这一份实现，而且在 `orchestrator.runLocalTurn` 里调用。
+  //    服务端**不再**自己 compose —— 这里再拼一份，就会出现
+  //    "界面显示的 Prompt"与"实际发出去的 Prompt"不是同一段（2026-12-07 实测撞见）。
+  TEMPLATES, PIXEL_TO_RATIO, resolveSendSize,   // 其余编排能力一律走 orchestrator，不在服务端重写
 } from "./assets/prompt-engine.js";
 // 🔴 确定性编排（模板匹配/驱动诊断/Style Lock/主体抽取/简报拼装）只允许有一处实现。
 //    服务端与浏览器端共用 orchestrator，避免"离线修好了、在线还是旧行为"。
-import { runLocalTurn, isGenerateIntent, isPackIntent, isNegative, packPayload } from "./assets/orchestrator.js";
+import { runLocalTurn, isGenerateIntent, isPackIntent, isNegative, packPayload, formatUsageCost } from "./assets/orchestrator.js";
 // 🔴 出网校验与 Host 校验只有这一处实现（自检脚本也从这里取，保证"测的就是跑的那份"）。
 import { assertPublicUrl, allowedHosts, bareHost, downloadPinned } from "./assets/net-guard.js";
 // 零依赖 zip 打包（纯拼接 + node:zlib 的 crc32），供"图片库打包下载"用
 import { buildZip } from "./assets/zip.js";
+// 🔴 成图后处理的**判断层**只在这一份纯函数里；Python 脚本只执行这里拍板的像素动作。
+import { auditPixels, classifyBackground, detectWatermarkSuspect, decidePostprocess } from "./assets/image-audit.js";
 // 竞品数据源：实时抓 Amazon Best Sellers（Node 内置 https，零第三方依赖）。
 // 🔴 出网白名单与缓存只有这一个实现，服务端与自检都从这里取。
 //    DEFAULT_SITE 也必须从模块拿 —— 界面下拉框的第一项就是它拼出来的，
@@ -79,6 +86,13 @@ import { toCsv } from "./assets/csv.js";
 //    否则"换个数据源"就得改传输层，改错一次就是全网通。
 import { HttpMcp, HttpMcpError } from "./assets/mcp-http.js";
 import { normalizeTerms } from "./assets/term-normalize.js";
+// Agent 层：工具注册表 / 规划器 / 执行器 / 事件日志。
+// 🔴 这里只接线，判断逻辑全在 agent/*.mjs 里（都能在 Node 里直接 import 断言）。
+import { registry } from "./agent/index.mjs";
+import { PROMPT_VERSION } from "./agent/planner.mjs";
+import { runAgent } from "./agent/loop.mjs";
+import { createRunLog } from "./agent/runlog.mjs";
+import { createMemory } from "./agent/memory.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
@@ -208,12 +222,36 @@ const imgCfg = () => ({
   // strict（默认）= 同步模式按方向吸附到三种画布；free = 原样发送 RATIO_PIXELS
   syncSizeMode: getEnv("IMG_SYNC_SIZE_MODE", "strict"),
   chatModel: getEnv("IMG_CHAT_MODEL", "agnes-2.0-flash"),
+  // 🔴 只有在服务商侧已经允许免水印（智谱：个人中心签免责声明）时才置 1。
+  //    默认 0：水印命中就进待复核，绝不在代码里擦水印冒充"可直用"。
+  watermarkHandled: String(getEnv("WATERMARK_HANDLED", "0")) === "1",
+  /**
+   * 🔴 参考图字段名 —— **默认空 = 该上游不接受图片输入**。
+   *
+   * 2026-12-07 实测 + 官方文档核实：智谱 `/images/generations` 的请求体只有
+   * model / prompt / quality / size / watermark_enabled / user_id，**没有任何图片输入字段**
+   * （模型介绍页写死"输入模态：文本"）。我们原来发的 `image_urls` 被上游**静默忽略** ——
+   * 于是"图生图"在界面上显示成功，实际模型从没见过那张图，重新设计了一个产品。
+   * 这是比 429 更坏的一类失败：没有任何报错。
+   *
+   * 换到确实支持参考图的上游时，在 .env.local 里设：
+   *   IMG_IMG2IMG_FIELD=image_url     # 单数字段（部分兼容实现用这个）
+   *   IMG_IMG2IMG_FIELD=image_urls    # 数组字段
+   * 不设 = 不发图片、也不在 Prompt 里写"参考图是唯一事实源"，并明确告知用户。
+   */
+  referenceField: (getEnv("IMG_IMG2IMG_FIELD", "") || "").trim(),
 });
-const llmCfg = () => ({
-  baseUrl: (getEnv("CHAT_BASE_URL", "") || getEnv("IMG_BASE_URL", "")).replace(/\/$/, ""),
-  model: getEnv("CHAT_MODEL", ""),
-  apiKey: getEnv("CHAT_API_KEY", "") || getEnv("IMG_API_KEY", ""),
-});
+const llmCfg = () => {
+  // 🔴 自检专用硬开关：浏览器端到端测试要的是**确定性**，不能让真实 LLM 的响应时间
+  //    决定断言红绿（实测 6s 内没回就把 Agent 面板判成"没跑起来"）。
+  //    关掉 LLM 后 Planner 走本地规则兜底，行为稳定，页面依然能完整跑一遍。
+  if (process.env.LISTING_NO_LLM === "1") return { baseUrl: "", model: "", apiKey: "" };
+  return {
+    baseUrl: (getEnv("CHAT_BASE_URL", "") || getEnv("IMG_BASE_URL", "")).replace(/\/$/, ""),
+    model: getEnv("CHAT_MODEL", ""),
+    apiKey: getEnv("CHAT_API_KEY", "") || getEnv("IMG_API_KEY", ""),
+  };
+};
 
 /* ─────────────────── 只读演示模式（公网部署）───────────────────
  * 原实现只把 /api/config 关了，其余"写磁盘 / 花额度"的入口照开：
@@ -246,6 +284,9 @@ const WRITE_ROUTES = [
   ["POST", "/api/snapshots"],
   // 抠图代理：用站长本机的 rembg 服务出图（可能吃 CPU 几十秒），线上演示版一律关。
   ["POST", "/api/plugins/rembg"],
+  // Agent：规划阶段可能调模型（花额度），执行阶段会出网抓榜单。演示版一律关。
+  ["POST", "/api/agent/run"],
+  ["POST", "/api/agent/stream"],
 ];
 const isWriteRoute = (p, method) => WRITE_ROUTES.some(([m, path]) => m === method && path === p);
 
@@ -438,6 +479,67 @@ function notConfigured(res, error, hint) {
   return json(res, 400, { ok: false, code: "not-configured", error, ...(hint ? { hint } : {}) });
 }
 
+/**
+ * 「上游真的挂了」的唯一出口：502 + code=upstream。
+ *
+ * 🔴 为什么单独一个函数：出图 / 对话 / 识图三处都调上游，三处的失败原因只有两类
+ *    （本站没配 Key → 400 not-configured；上游自己出问题 → 502 upstream）。
+ *    同一类语义必须同一个状态码同一个 code，否则调用方要按接口各写一套判断。
+ *
+ * 🔴 为什么不是 500：500 的意思是"本站自己坏了" —— 监控会告警本站、调用方会重试、
+ *    外部集成会当成事故。上游 401 / 超时 / 返回体不对，锅不在本站。
+ *
+ * 🔴 哪些算「上游挂了」：上游返回非 2xx、上游返回体不符合预期（缺 data[0]）、
+ *    任务失败、轮询超时、以及**连都连不上**（DNS 失败 / 拒绝连接 / 超时）。
+ *    最后这一类以前是裸 Error，冒到最外层变成 500 —— 本站背了上游的锅。
+ */
+function upstreamError(message) {
+  const e = new Error(message);
+  e.status = 502;
+  e.code = "upstream";
+  return e;
+}
+
+/**
+ * 调上游的唯一入口：网络层失败（连不上 / 超时）统一翻译成 502 upstream。
+ *
+ * 🔴 客户端自己断开不算上游故障：那种情况下 outer signal 已 aborted，
+ *    响应根本没人收（abortOnDisconnect 会 abort），原样抛出即可。
+ *    上游超时**算**上游故障 —— 它没在约定时间内给结果。
+ */
+/**
+ * 出网统一入口：超时 + 网络错误翻译 + **429/503 退避重试一次**。
+ *
+ * 🔴 为什么要重试：2026-12-07 实测，同一分钟内 `/api/llm` 与 `/api/vision`
+ *    连续被上游 429（`该模型当前访问量过大`）。429 的语义是"这次请求**没被受理**"，
+ *    重试不会重复扣费、也不会重复出图 —— 与"已经跑了一半超时"是两回事。
+ *    只重试 429/503，只重试一次，间隔 1.2s：再多就是拿用户的额度去赌上游。
+ *    可用 `UPSTREAM_RETRY=0` 关掉（自检里靠它保证"调用次数可数"）。
+ */
+async function fetchUpstream(url, opts = {}, timeoutMs = 180000, outer = null) {
+  const retryable = (status) => status === 429 || status === 503;
+  const retryOn = String(getEnv("UPSTREAM_RETRY", "1")) !== "0";
+  try {
+    const first = await fetchWithTimeout(url, opts, timeoutMs, outer);
+    if (retryOn && retryable(first.status) && !(outer && outer.aborted)) {
+      // 429/503 的响应体不读也罢，但要把连接放掉，避免占着 socket
+      try { await first.arrayBuffer(); } catch { /* ignore */ }
+      await new Promise((r) => setTimeout(r, 1200));
+      if (outer && outer.aborted) throw new Error("客户端已断开，停止重试");
+      return await fetchWithTimeout(url, opts, timeoutMs, outer);
+    }
+    return first;
+  } catch (e) {
+    if (outer && outer.aborted) throw e;   // 客户端断开了，不是上游的锅
+    // 🔴 "fetch failed" 是 undici 的原文，用户看不懂。这里说清是网络层失败，
+    //    并带上底层原因（DNS / 拒绝连接 / 超时），排查时不用去猜。
+    const raw = e && e.message ? e.message : String(e);
+    const cause = e && e.cause && e.cause.code ? `（${e.cause.code}）` : "";
+    const detail = /timeout|超时/i.test(raw) ? "请求超时" : /fetch failed/i.test(raw) ? "连不上上游" : raw;
+    throw upstreamError(`上游请求失败：${detail}${cause}`);
+  }
+}
+
 const JSON_CT = /^application\/(?:[\w.+-]+\+)?json\b/i;
 
 /**
@@ -476,15 +578,14 @@ function keyToPath(key) {
   return path.join(dir, rel);
 }
 
-function inferExt(contentType, filename) {
-  const m = /\.(png|jpe?g|webp|gif)$/i.exec(filename || "");
-  if (m) return m[1].toLowerCase() === "jpg" ? "jpg" : m[1].toLowerCase();
-  if (/png/.test(contentType || "")) return "png";
-  if (/jpe?g/.test(contentType || "")) return "jpg";
-  if (/webp/.test(contentType || "")) return "webp";
-  if (/gif/.test(contentType || "")) return "gif";
-  return "png";
-}
+/**
+ * 🔴 这里原来有个 inferExt(contentType, filename) —— 按响应头/路径猜图片扩展名。
+ *    已删除（2026-12-07）：实测智谱 GLM-Image 返回的是 JPEG，但响应头是
+ *    application/octet-stream、路径也没有后缀 → 猜成 .png → 图存成 .png 但内容是 JPEG。
+ *    后果是后处理脚本解码失败，每张真图都进「待复核」，出图功能等于半残。
+ *    现在统一用 sniffImage() **按文件头**判断，和上传接口同一份实现。
+ *    保留这个注释是提醒后来人：别再写第二份"猜扩展名"的逻辑。
+ */
 
 /**
  * 带超时的 fetch，并支持**外部中断**（客户端断开）。
@@ -597,7 +698,7 @@ function detectMode(baseUrl, explicit) {
   return /apimart/i.test(baseUrl) ? "async" : "sync";
 }
 
-async function callImageAPI({ prompt, size, imageDataUri, onProgress, signal }) {
+async function callImageAPI({ prompt, size, imageDataUri, referenceField = "", onProgress, signal }) {
   const cfg = imgCfg();
   if (!cfg.baseUrl || !cfg.apiKey) throw httpError(400, "缺少 IMG_BASE_URL / IMG_API_KEY 配置", "not-configured");
   const mode = detectMode(cfg.baseUrl, cfg.mode);
@@ -607,65 +708,82 @@ async function callImageAPI({ prompt, size, imageDataUri, onProgress, signal }) 
 
   if (mode === "async") {
     const payload = { model: cfg.model, prompt, n: 1, size: send.sent, resolution: cfg.resolution };
-    if (imageDataUri) payload.image_urls = [imageDataUri];
-    const resp = await fetchWithTimeout(endpoint, {
+    // 🔴 字段名由配置决定，且**没配就不发** —— 见 imgCfg().referenceField 的注释：
+    //    智谱官方接口不收图片，硬发 `image_urls` 会被静默忽略（看起来成功，实际没用上参考图）。
+    if (imageDataUri && referenceField) {
+      payload[referenceField] = referenceField === "image_urls" ? [imageDataUri] : imageDataUri;
+    }
+    const resp = await fetchUpstream(endpoint, {
       method: "POST",
       headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json", "User-Agent": UA },
       body: JSON.stringify(payload),
     }, 60000, signal);
     const j = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(`提交失败 HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}`);
-    if (j.code && j.code !== 200) throw new Error(`提交失败 code=${j.code}: ${j?.error?.message || JSON.stringify(j).slice(0, 200)}`);
+    if (!resp.ok) throw upstreamError(`提交失败 HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}`);
+    if (j.code && j.code !== 200) throw upstreamError(`提交失败 code=${j.code}: ${j?.error?.message || JSON.stringify(j).slice(0, 200)}`);
     const taskId = j?.data?.[0]?.task_id;
-    if (!taskId) throw new Error(`提交响应缺少 task_id: ${JSON.stringify(j).slice(0, 200)}`);
+    if (!taskId) throw upstreamError(`提交响应缺少 task_id: ${JSON.stringify(j).slice(0, 200)}`);
     onProgress?.(`任务已提交 task_id=${taskId}，等待 12s 后开始轮询…`);
     await sleep(12000, signal);
     const started = Date.now();
     while (Date.now() - started < 180000) {
       if (signal?.aborted) throw signal.reason || new Error("客户端已断开，停止轮询");
-      const q = await fetchWithTimeout(`${cfg.baseUrl}/tasks/${taskId}`, {
+      const q = await fetchUpstream(`${cfg.baseUrl}/tasks/${taskId}`, {
         headers: { Authorization: `Bearer ${cfg.apiKey}`, "User-Agent": UA },
       }, 30000, signal);
       const t = await q.json().catch(() => ({}));
       const d = t.data || {};
       if (d.status === "completed") {
         const url = d?.result?.images?.[0]?.url?.[0];
-        if (!url) throw new Error(`任务完成但没拿到图片 URL: ${JSON.stringify(d).slice(0, 200)}`);
-        onProgress?.(`任务完成，耗时 ${d.actual_time ?? "?"}s，费用 $${(d.cost ?? 0).toFixed(4)}`);
-        return { imageUrl: url, mode: "async", cost: d.cost, actualTime: d.actual_time, sizeSent: send.sent, ratio: send.ratio, sizeNote: send.note };
+        if (!url) throw upstreamError(`任务完成但没拿到图片 URL: ${JSON.stringify(d).slice(0, 200)}`);
+        // 🔴 成本三态：上游给了数字就照实给；**没给就写 null**。
+        //    原来的 `d.cost ?? 0` 把「上游没返回成本」渲染成 $0.0000 ——
+        //    跟「真花了 0 块」不可区分，用户以为没花钱，实际服务端可能已经扣了钱。
+        onProgress?.(`任务完成，耗时 ${d.actual_time ?? "?"}s，${formatUsageCost(d.cost ?? null)}`);
+        return { imageUrl: url, mode: "async", cost: d.cost ?? null, actualTime: d.actual_time, sizeSent: send.sent, ratio: send.ratio, sizeNote: send.note };
       }
-      if (d.status === "failed") throw new Error(`任务失败：${d?.error?.message || JSON.stringify(d).slice(0, 200)}`);
+      if (d.status === "failed") throw upstreamError(`任务失败：${d?.error?.message || JSON.stringify(d).slice(0, 200)}`);
       onProgress?.(`轮询中… status=${d.status} progress=${d.progress ?? 0}% elapsed=${((Date.now() - started) / 1000).toFixed(0)}s`);
       await sleep(4000, signal);
     }
-    throw new Error(`任务 ${taskId} 轮询超时（180s）`);
+    throw upstreamError(`任务 ${taskId} 轮询超时（180s）`);
   }
 
   // 同步模式（OpenAI 兼容）
   const payload = { model: cfg.model, prompt, n: 1, size: send.sent };
-  if (imageDataUri) payload.image_urls = [imageDataUri];
-  const resp = await fetchWithTimeout(endpoint, {
+  // 已签免责声明的服务商才会返回无水印图；未签时这个参数为 false 也不会生效。
+  if (cfg.watermarkHandled) payload.watermark_enabled = false;
+  if (imageDataUri && referenceField) {
+    payload[referenceField] = referenceField === "image_urls" ? [imageDataUri] : imageDataUri;
+  }
+  const resp = await fetchUpstream(endpoint, {
     method: "POST",
     headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json", "User-Agent": UA },
     body: JSON.stringify(payload),
   }, 180000, signal);
   const j = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}`);
+  if (!resp.ok) throw upstreamError(`HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}`);
   const item = j?.data?.[0];
-  if (!item) throw new Error(`响应缺少 data[0]: ${JSON.stringify(j).slice(0, 200)}`);
+  if (!item) throw upstreamError(`响应缺少 data[0]: ${JSON.stringify(j).slice(0, 200)}`);
   if (item.b64_json) {
-    return { imageB64: item.b64_json, mode: "sync", sizeSent: send.sent, ratio: send.ratio, sizeNote: send.note };
+    // 🔴 同步模式（OpenAI 兼容）上游**根本不返回成本**。这里显式给 cost: null，
+    //    而不是省略字段 —— 省略会让调用方把「没有这个字段」与「成本是 0」混为一谈。
+    return { imageB64: item.b64_json, mode: "sync", cost: null, sizeSent: send.sent, ratio: send.ratio, sizeNote: send.note };
   }
-  if (item.url) return { imageUrl: item.url, mode: "sync", sizeSent: send.sent, ratio: send.ratio, sizeNote: send.note };
-  throw new Error("响应既没有 b64_json 也没有 url");
+  if (item.url) return { imageUrl: item.url, mode: "sync", cost: null, sizeSent: send.sent, ratio: send.ratio, sizeNote: send.note };
+  throw upstreamError("响应既没有 b64_json 也没有 url");
 }
 
 async function downloadToGen(url, b64) {
   const name = `${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
   if (b64) {
-    const ext = "png";
-    const file = `${name}.${ext}`;
-    fs.writeFileSync(path.join(GEN, file), Buffer.from(b64, "base64"));
+    // 🔴 同上：base64 解出来的字节也要嗅探，不能一律当 png。
+    //    有些服务商 b64_json 里装的是 JPEG，写成 .png 会让后处理脚本解码失败。
+    const buf = Buffer.from(b64, "base64");
+    const sniff = sniffImage(buf);
+    if (!sniff) throw upstreamError(`上游返回的 base64 图片不是可识别的位图（前 8 字节=${buf.subarray(0, 8).toString("hex")}）`);
+    const file = `${name}.${sniff.ext}`;
+    fs.writeFileSync(path.join(GEN, file), buf);
     return { key: `gen/${file}`, filename: file };
   }
   // 🔴 SSRF 关口 + IP 钉死：url 由**上游服务**给出，不能信。
@@ -673,8 +791,15 @@ async function downloadToGen(url, b64) {
   //    校验的 IP 与连的 IP 是同一个，DNS rebinding 的 TOCTOU 窗口关掉了。
   //    每一跳重定向都重新解析 + 重新判内网（原来直接拒绝 3xx，把正常 CDN 跳转也拒了）。
   const dl = await downloadPinned(url, { headers: { "User-Agent": UA }, timeoutMs: 120000 });
-  const ext = inferExt(dl.contentType, new URL(dl.finalUrl || url).pathname);
-  const file = `${name}.${ext}`;
+  // 🔴 扩展名**不信 Content-Type，也不信 URL 路径**，只信文件头。
+  //    实测（2026-12-07）：智谱 GLM-Image 返回的图是 JPEG，但响应头是 application/octet-stream，
+  //    路径也没有后缀 → inferExt 兜底成 .png，图存成 .png 但内容是 JPEG。
+  //    后果是后处理脚本按 PNG 解码 → Pillow 报「图片解码失败」→ 退出码 5 →
+  //    每张真图都进「待复核」，**出图功能等于半残**（图出来了但永远不能直用）。
+  //    所以这里必须按字节嗅探，跟上传接口用同一份 sniffImage，不另写一套判断。
+  const sniff = sniffImage(dl.body);
+  if (!sniff) throw upstreamError(`上游返回的图片不是可识别的位图（content-type=${dl.contentType || "空"}，前 8 字节=${dl.body.subarray(0, 8).toString("hex")}）`);
+  const file = `${name}.${sniff.ext}`;
   fs.writeFileSync(path.join(GEN, file), dl.body);
   return { key: `gen/${file}`, filename: file };
 }
@@ -691,6 +816,9 @@ async function handleHealth(req, res) {
       imageKeyConfigured: Boolean(c.baseUrl && c.apiKey),
       imageMode: detectMode(c.baseUrl, c.mode),
       imageModel: c.model || null,
+      // 当前上游到底收不收参考图（由 IMG_IMG2IMG_FIELD 决定）。
+      // 前端"支持参考图"列必须结合这个值，不能只看模板适用性表。
+      imageToImage: Boolean(c.baseUrl && c.apiKey && c.referenceField),
       chat: Boolean(l.baseUrl && l.apiKey && l.model),
       vision: Boolean(c.baseUrl && c.apiKey),
       storage: true,
@@ -702,6 +830,8 @@ async function handleHealth(req, res) {
       snapshots: true,
       // 抠图：只有配了 REMBG_URL 才算有（界面据此显示"未启用"而不是"点一下试试"）
       rembg: Boolean(rembgUrl()),
+      // 成图后处理：Python 脚本在不在、有没有被显式关掉（决定"可直用"分流是否生效）
+      postprocess: String(getEnv("POSTPROCESS", "1")) !== "0" && fs.existsSync(path.join(HERE, "tools", "postprocess_image.py")),
     },
     templates: Object.keys(TEMPLATES).length,
   });
@@ -1142,6 +1272,7 @@ async function externalPreflight(req, res, { needKey = true } = {}) {
     // 这句要具体到"去配哪个环境变量"，否则使用者只看到"失败"
     json(res, 400, {
       ok: false,
+      code: "not-configured",
       needKey: true,
       error: `还没配置 ${cfg.label} 的密钥（设置页「外部数据源」，或项目根目录 .env.local 写 ${cfg.keyEnv}=...）`,
     });
@@ -1430,7 +1561,13 @@ async function handleUpload(req, res) {
     const parts = parseMultipart(buf, boundary);
     const filePart = parts.find((p) => /name="file"/i.test(p.headers));
     if (!filePart) return json(res, 400, { error: "缺少 file 字段" });
-    const filename = headerValue(filePart.headers, "filename") || "upload";
+    // 🔴 文件名在 `Content-Disposition: form-data; name="file"; filename="x.png"` 里，
+    //    **不是**独立的一行 `filename:` —— 用 headerValue(headers,"filename") 永远取不到，
+    //    originalName 会恒为 "upload"（2026-12-07 实测发现）。必须从 Content-Disposition 里抠参数。
+    const disp = headerValue(filePart.headers, "Content-Disposition");
+    const rawName = (/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disp) || [])[1] || "";
+    // 只留基名，去掉路径与不可见字符：这个名字会回显到界面，不能带 ../ 或控制字符
+    const filename = path.basename(rawName.replace(/\\/g, "/")).replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 120) || "upload";
     const contentType = headerValue(filePart.headers, "Content-Type") || "";
     if (filePart.body.length > 8 * 1024 * 1024) return json(res, 413, { error: "文件过大（上限 8MB）" });
     const sniff = sniffImage(filePart.body);
@@ -1468,6 +1605,125 @@ function handleBlob(req, res, url) {
   res.end(bytes);
 }
 
+/* ─────────────── 成图后处理（P0：白底归一 + 自动裁切 + 质检分流） ───────────────
+ * 参考 `_repos/ecom-details-image` 的生成脚本：它只做「调接口 → 下载落盘」，
+ * 后半段（铺白 / 裁切 / 占幅 / 水印关口）在这里补齐。
+ *
+ * 🔴 分工铁律：
+ *   · 判断在 assets/image-audit.js（Node 与浏览器共用一份纯函数）；
+ *   · tools/postprocess_image.py 只做像素变换，不自己决定"这算不算白底"；
+ *   · 水印只检测、不擦除 —— 去水印得走服务商的免责声明流程。
+ *   · Python 不可用时**不静默放行**：图进 needs-review，原因写清楚。
+ */
+
+function postprocessBin() {
+  const configured = String(getEnv("POSTPROCESS_PYTHON", "") || process.env.PYTHON_BIN || "").trim();
+  return configured || (process.platform === "win32" ? "python" : "python3");
+}
+
+function runPostprocess(args, timeout = 120000) {
+  const r = spawnSync(postprocessBin(), [path.join(HERE, "tools", "postprocess_image.py"), ...args], {
+    encoding: "utf8", timeout, maxBuffer: 8 * 1024 * 1024,
+  });
+  if (r.error) throw new Error(`后处理脚本起不来：${r.error.message}`);
+  const stdout = String(r.stdout || "");
+  let out = {};
+  try { out = JSON.parse(stdout.trim().split("\n").pop() || "{}"); } catch { /* 下面按失败处理 */ }
+  if (r.status !== 0 || !out.ok) {
+    // 🔴 失败时把 stdout / stderr 一起带出来。以前只报「退出码 5」，
+    //    Pillow 到底为什么拒绝解码全靠猜（2026-12-07 实测踩过：JPEG 内容存成 .png；
+    //    2026-12-07 又踩一次：脚本明明输出了 `图片解码失败：…`，但 stdout 没被带出来，
+    //    界面只显示「退出码 5」—— 等于把唯一的证据扔了）。
+    const err = String(r.stderr || "").trim().split("\n").slice(-4).join(" | ");
+    const said = stdout.trim().split("\n").slice(-2).join(" | ");
+    const detail = [err, said].filter(Boolean).join(" ／ ");
+    throw new Error(`${out.error || `后处理退出码 ${r.status}`}${detail ? `（脚本输出：${detail.slice(0, 300)}）` : ""}`);
+  }
+  return out;
+}
+
+/**
+ * 读像素。🔴 刚写完的文件在 Windows 上可能被占用（杀软/索引器），
+ *    表现为 Pillow 报解码失败 —— 那是**瞬时**的，重试一次就好。
+ *    2026-12-07 实测：同一张图失败两次，隔几分钟再跑同一份文件却成功，证据指向文件句柄竞争。
+ *    不重试的话，一张合格的图会莫名其妙掉进「待复核」，而且理由写的是"解码失败"（误导）。
+ */
+function readPixels(sourcePath, rawPath) {
+  try {
+    return runPostprocess(["--raw", sourcePath, rawPath]);
+  } catch {
+    // 同步 sleep 200ms（不引第三方库）：Atomics.wait 在 Node 主线程可用
+    try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200); } catch { /* 退化为立即重试 */ }
+    return runPostprocess(["--raw", sourcePath, rawPath]);
+  }
+}
+
+/** 生成完成后跑一遍后处理；任何异常都降级为「待复核」，绝不标成「可直用」。 */
+async function postprocessGenerated(sourcePath, onProgress = () => {}) {
+  if (String(getEnv("POSTPROCESS", "1")) === "0") {
+    return { ready: false, skipped: true, reasons: ["后处理已通过 POSTPROCESS=0 关闭"], hints: [], key: null, url: null };
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "clx-post-"));
+  try {
+    const raw = path.join(tmp, "src.raw");
+    const first = readPixels(sourcePath, raw);
+    const img = { width: first.w, height: first.h, data: fs.readFileSync(raw) };
+    const bg = classifyBackground(img);
+    const watermark = detectWatermarkSuspect(img);
+    const handled = imgCfg().watermarkHandled;
+    if (handled) {
+      watermark.suspect = false;
+      watermark.reason += "；但 WATERMARK_HANDLED=1（服务商侧已获免水印许可）";
+    }
+    onProgress?.(`后处理判定：背景=${bg.action}（${bg.reason}）；水印线索=${watermark.suspect ? "命中" : handled ? "已获许可" : "无"}`);
+
+    let finalPath = sourcePath;
+    let actionAvailable = true;
+    let bakeError = null;
+    if (bg.action !== "review") {
+      finalPath = path.join(GEN, `${path.basename(sourcePath).replace(/\.[^.]+$/, "")}-main.png`);
+      try {
+        runPostprocess(["--bake", raw, String(first.w), String(first.h), bg.action, finalPath]);
+      } catch (e) {
+        actionAvailable = false;
+        bakeError = e.message;
+        finalPath = sourcePath;
+        onProgress?.(`后处理失败：${bakeError}；原图转待复核`);
+      }
+    }
+
+    const raw2 = path.join(tmp, "final.raw");
+    const second = runPostprocess(["--raw", finalPath, raw2]);
+    const audit = auditPixels(
+      { width: second.w, height: second.h, data: fs.readFileSync(raw2) },
+      { sourceWidth: second.w, sourceHeight: second.h },
+    );
+    const decision = decidePostprocess({ audit, bg, watermark, actionAvailable });
+    if (bakeError) decision.reasons.push(`后处理失败：${bakeError}`);
+
+    // 🔴 成品用文件名前缀分流，不建子目录：图片库、删除、抠图、打包下载都只认 gen/ 根目录，
+    //    建子目录就得同时改四个入口，多一处没改就是"看不见 / 删不掉"的静默故障。
+    const prefix = decision.ready ? "ready-" : "review-";
+    const name = `${prefix}${Date.now()}-${crypto.randomBytes(3).toString("hex")}.png`;
+    fs.copyFileSync(finalPath, path.join(GEN, name));
+    const key = `gen/${name}`;
+    return {
+      ready: decision.ready,
+      reasons: decision.reasons,
+      hints: decision.hints,
+      background: bg.action,
+      watermarkSuspect: watermark.suspect,
+      auditSummary: audit.summary || null,
+      key,
+      url: `/api/blob?key=${encodeURIComponent(key)}`,
+    };
+  } catch (e) {
+    return { ready: false, skipped: true, reasons: [`后处理异常：${e && e.message ? e.message : String(e)}`], hints: [], key: null, url: null };
+  } finally {
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 临时目录清不掉不影响结果 */ }
+  }
+}
+
 async function handleImage(req, res) {
   const t0 = Date.now();
   try {
@@ -1487,9 +1743,19 @@ async function handleImage(req, res) {
     const ac = abortOnDisconnect(res);
     const r = await callImageAPI({ prompt, size, imageDataUri, onProgress: (m) => progress.push(m), signal: ac.signal });
     const { key, filename } = await downloadToGen(r.imageUrl, r.imageB64);
+    const post = await postprocessGenerated(path.join(GEN, filename), (m) => progress.push(m));
     json(res, 200, {
       url: `/api/blob?key=${encodeURIComponent(key)}`,
       filename, key, mode,
+      // 后处理分流：ready = 可直用，needs-review = 有原因待人工确认（绝不静默放行）
+      ready: post.ready,
+      readyUrl: post.url,
+      readyKey: post.key,
+      reviewReasons: post.reasons,
+      reviewHints: post.hints,
+      backgroundAction: post.background,
+      watermarkSuspect: post.watermarkSuspect,
+      auditSummary: post.auditSummary,
       // 实际发出去的尺寸 / 调用方请求的尺寸 / 吸附说明 —— 三个都回传，前端不许自己猜
       size: r.sizeSent || size,
       sizeRequested: size,
@@ -1500,7 +1766,10 @@ async function handleImage(req, res) {
       progress,
     });
   } catch (e) {
-    json(res, e.status || 500, {
+    // 🔴 状态码语义：没配 Key → 400 not-configured；上游挂了 → 502 upstream；
+    //    只有"本站自己坏了"才是 500。三处出口必须一致，调用方才能统一判断。
+    const status = e.status || 500;
+    json(res, status, {
       error: e.message, elapsedMs: Date.now() - t0,
       // code 只在有意义时带上（not-configured / upstream），前端据此决定是"去配置"还是"重试"
       ...(e.code ? { ok: false, code: e.code } : {}),
@@ -1523,7 +1792,7 @@ async function handleVision(req, res) {
 {"product":"产品类型中文描述","colors":["#RRGGBB 颜色名，最多4个"],"material":"材质与纹理","composition":"构图（角度、产品占比%、留白%）","lighting":"光线（方向、强度、色温K）","style":"风格","background":"背景（颜色+材质+道具）","key_features":["可见卖点 2-4 条"],"summary":"一句话（≤60字）"}
 要求：颜色必须用 hex 码，不要写"深绿色"；如果不是产品图如实说明；JSON 必须可解析。`;
 
-    const resp = await fetchWithTimeout(`${cfg.baseUrl}/chat/completions`, {
+    const resp = await fetchUpstream(`${cfg.baseUrl}/chat/completions`, {
       method: "POST",
       headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1534,19 +1803,28 @@ async function handleVision(req, res) {
       }),
     }, 120000, abortOnDisconnect(res).signal);
     const j = await resp.json().catch(() => ({}));
-    if (!resp.ok) return json(res, 502, { ok: false, code: "upstream", error: `vision HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}` });
+    if (!resp.ok) throw upstreamError(`vision HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}`);
     const raw = j?.choices?.[0]?.message?.content || "";
     let analysis = null;
     try { analysis = JSON.parse(raw.replace(/^```json\s*|\s*```$/g, "")); } catch { /* 保底给原始文本 */ }
-    json(res, 200, { raw, analysis, model: getEnv("IMG_CHAT_MODEL", "agnes-2.0-flash") });
+    // 🔴 usage 原样透传：上游没返就给 null，**不许按字符数或 token 估算**（估算是编数据）。
+    json(res, 200, { raw, analysis, model: getEnv("IMG_CHAT_MODEL", "agnes-2.0-flash"), usage: j?.usage || null });
   } catch (e) {
-    json(res, e.status || 500, { error: e.message });
+    // 🔴 与 /api/image、/api/llm 同一套语义：上游挂了 → 502 + code=upstream；
+    //    只有"本站自己坏了"才是 500（不带 code）。
+    json(res, e.status || 500, { error: e.message, ...(e.code ? { ok: false, code: e.code } : {}) });
   }
 }
 
 async function handleLLM(req, res) {
   try {
     const { system = "", user = "", temperature = 0.6 } = await readJSON(req, { requireJson: true });
+    // 🔴 先校验再出网。没有这一行时，`{prompt:"..."}` 这种拼错字段的请求会一路打到上游，
+    //    拿回智谱的「未正常接收到 prompt 参数」—— 用户看到的是**上游的**报错，
+    //    既浪费一次额度，又把「你参数写错了」伪装成「服务商出问题了」（2026-12-07 实测）。
+    if (!String(user || "").trim()) {
+      return json(res, 400, { ok: false, code: "bad-request", error: "user 必填（这是要润色的正文；字段名是 user，不是 prompt）" });
+    }
     const cfg = llmCfg();
     if (!cfg.baseUrl || !cfg.apiKey || !cfg.model) {
       return notConfigured(
@@ -1555,7 +1833,7 @@ async function handleLLM(req, res) {
         "去「设置」填「AI 润色」那三项，或写进项目根目录的 .env.local 后重启服务。不配也不影响本地规则与 Prompt 生成。",
       );
     }
-    const resp = await fetchWithTimeout(`${cfg.baseUrl}/chat/completions`, {
+    const resp = await fetchUpstream(`${cfg.baseUrl}/chat/completions`, {
       method: "POST",
       headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1564,10 +1842,150 @@ async function handleLLM(req, res) {
       }),
     }, 120000, abortOnDisconnect(res).signal);
     const j = await resp.json().catch(() => ({}));
-    if (!resp.ok) return json(res, 502, { ok: false, code: "upstream", error: `HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}` });
-    json(res, 200, { text: j?.choices?.[0]?.message?.content || "", model: cfg.model });
+    if (!resp.ok) throw upstreamError(`HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}`);
+    // 🔴 usage 原样透传：上游没返就给 null，**不许按字符数或 token 估算**（估算是编数据）。
+    json(res, 200, { text: j?.choices?.[0]?.message?.content || "", model: cfg.model, usage: j?.usage || null });
   } catch (e) {
-    json(res, e.status || 500, { error: e.message });
+    // 🔴 与 /api/image、/api/vision 同一套语义：上游挂了 → 502 + code=upstream。
+    json(res, e.status || 500, { error: e.message, ...(e.code ? { ok: false, code: e.code } : {}) });
+  }
+}
+
+/* ─────────────────────── Agent 编排（W2） ───────────────────────
+ * 两条路由，同一套 plan + runPlan：
+ *   POST /api/agent/run     一次跑完，返回结构化结果（给脚本 / 自检用）
+ *   POST /api/agent/stream  SSE 逐事件推送（给界面用），断线按 Last-Event-ID 续传
+ *
+ * 🔴 规划失败**不是** 500。规划失败是业务结果（需求没听懂 / 模型给了幻觉工具），
+ *    按统一信封返回 ok:false，HTTP 仍 200 —— 否则前端只能拿到一句 "Internal Server Error"，
+ *    用户完全不知道是网络问题还是自己话没说明白。
+ */
+
+const agentRuns = createRunLog({ maxRuns: 8, maxEvents: 400 });
+// 记忆落在 data/agent/。🔴 只读演示版给 null：陌生人的一次点击不该写进站长的运行史。
+//    路径由 DATA 决定，所以自检用 LISTING_DATA 重定向时不会碰真实数据。
+const agentMemory = RO_PUBLIC ? null : createMemory({ dir: path.join(DATA, "agent") });
+
+/**
+ * 模型调用器：配了 CHAT_* 就真调，没配就返回 undefined（planner 会自动走规则计划）。
+ *
+ * 🔴 返回值契约（**扩展而非破坏**）：返回 `{ text, usage, model }`。
+ *    planner 侧用宽松解包（`typeof r === "string" ? r : r.text`），
+ *    所以 11 处测试替身（继续返回裸字符串）**一处都不用改**。
+ *    直接把返回类型从 string 改成对象是破坏性变更 —— 那 11 处替身会一起炸，
+ *    而它们本来是对的（它们只关心"给我一段文本"）。
+ */
+function makeAgentCallModel(signal) {
+  const cfg = llmCfg();
+  if (!cfg.baseUrl || !cfg.apiKey || !cfg.model) return undefined;
+  return async (system, user) => {
+    // 🔴 用 fetchUpstream：连不上上游也是「上游挂了」，文案要说清楚是网络层失败。
+    //    但**这个错不会冒泡成 HTTP 状态码** —— planner 会接住它、退回规则计划，
+    //    对外仍是 200 + plan_source=rules（规划失败是业务结果，不是服务故障）。
+    const resp = await fetchUpstream(`${cfg.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: cfg.model,
+        // 🔴 规划必须温度 0：同一个需求两次跑出不同计划，评测就没法比，
+        //    用户也会觉得"这个工具今天心情不好"。
+        temperature: 0,
+        messages: [{ role: "system", content: system }, { role: "user", content: user }],
+      }),
+    }, 60000, signal);
+    const j = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw upstreamError(`规划模型 HTTP ${resp.status}：${JSON.stringify(j).slice(0, 200)}`);
+    // 🔴 usage 原样透传（上游没返就是 null）。**不许估算** ——
+    //    按字符数折算 token 看着像那么回事，但那是**编出来的数**，
+    //    落进 llm_calls 之后就成了"账目"，比没有账目更坏。
+    return {
+      text: j?.choices?.[0]?.message?.content || "",
+      usage: j?.usage || null,
+      model: cfg.model,
+    };
+  };
+}
+
+async function handleAgentRun(req, res) {
+  try {
+    const body = await readJSON(req, { requireJson: true });
+    const goal = String(body.goal || "").trim();
+    if (!goal) return json(res, 400, { ok: false, error: "'goal' 必填" });
+    const ctx = body.ctx && typeof body.ctx === "object" ? body.ctx : {};
+    const sessionId = typeof body.sessionId === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(body.sessionId) ? body.sessionId : "";
+    const runId = typeof body.runId === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(body.runId) ? body.runId : crypto.randomUUID();
+
+    const r = await runAgent({
+      goal, ctx, answers: body.answers && typeof body.answers === "object" ? body.answers : null,
+      expect: body.expect && typeof body.expect === "object" ? body.expect : null,
+      sessionId, runId, registry, confirm: body.confirm === true,
+      callModel: makeAgentCallModel(abortOnDisconnect(res).signal),
+      memory: agentMemory,
+    });
+    json(res, 200, { ...r, run_id: runId });
+  } catch (e) {
+    json(res, e.status || 500, { ok: false, error: e.message });
+  }
+}
+
+/** 最近的运行记录（给 trace 面板用）。只读：演示版也放行，否则访客连"这里发生过什么"都看不到。 */
+function handleAgentHistory(req, res, url) {
+  const limit = Math.min(20, Math.max(1, Number(url.searchParams.get("limit")) || 8));
+  if (!agentMemory) return json(res, 200, { ok: true, readonly: true, runs: [], note: "只读演示版不记录运行历史" });
+  json(res, 200, { ok: true, runs: agentMemory.listRuns(limit) });
+}
+
+async function handleAgentStream(req, res) {
+  let body;
+  try { body = await readJSON(req, { requireJson: true }); } catch (e) { return json(res, e.status || 400, { error: e.message }); }
+  const goal = String(body.goal || "").trim();
+  if (!goal) return json(res, 400, { error: "'goal' 必填" });
+  const ctx = body.ctx && typeof body.ctx === "object" ? body.ctx : {};
+  const sessionId = typeof body.sessionId === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(body.sessionId) ? body.sessionId : "";
+  const runId = typeof body.runId === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(body.runId)
+    ? body.runId : crypto.randomUUID();
+
+  sseHead(res);
+  // 断线续传：浏览器重连会带 Last-Event-ID；也接受 ?last_event_id= 便于手工测。
+  const lastId = Number(req.headers["last-event-id"] || new URL(req.url, "http://x").searchParams.get("last_event_id") || 0);
+  const back = lastId > 0 ? agentRuns.since(runId, lastId) : null;
+  const send = (ev) => {
+    const item = agentRuns.append(runId, ev);
+    try { res.write(`id: ${item.seq}\ndata: ${JSON.stringify(item)}\n\n`); } catch { /* 已断开 */ }
+  };
+
+  if (lastId > 0 && back) {
+    // 只补发没收到的那几条；已经跑完的直接收尾，不重跑（重跑 = 重复出网 + 重复花额度）。
+    for (const e of back.events) { try { res.write(`id: ${e.seq}\ndata: ${JSON.stringify(e)}\n\n`); } catch { /* closed */ } }
+    if (back.done) { try { res.end(); } catch { /* closed */ } return; }
+  }
+
+  const beat = setInterval(() => { try { res.write(ev({ type: "ping", ts: Date.now() })); } catch { /* closed */ } }, 5000);
+  const ac = abortOnDisconnect(res);
+  // loop 自己会发 plan_failed；这里只做兜底。不记这个标记的话，同一条失败会推两遍，
+  // 界面上看起来像"试了两次都失败"，而实际上只跑了一次。
+  let sawPlanFailed = false;
+  try {
+    send({ type: "run_start", run_id: runId, goal, prompt_version: PROMPT_VERSION });
+    const r = await runAgent({
+      goal, ctx, answers: body.answers && typeof body.answers === "object" ? body.answers : null,
+      expect: body.expect && typeof body.expect === "object" ? body.expect : null,
+      sessionId, runId, registry, confirm: body.confirm === true,
+      callModel: makeAgentCallModel(ac.signal),
+      memory: agentMemory,
+      onEvent: (e) => { if (e && e.type === "plan_failed") sawPlanFailed = true; send(e); },
+    });
+    // run_done 由 loop 发；这里只补最终结论（避免两套"完成"事件互相矛盾）
+    if (!sawPlanFailed && r.stage === "plan" && !r.ok) {
+      send({ type: "plan_failed", problems: [r.error?.message || "计划失败"] });
+    }
+    agentRuns.close(runId);
+  } catch (e) {
+    send({ type: "error", message: e.message });
+    agentRuns.close(runId);
+  } finally {
+    clearInterval(beat);
+    try { res.end(); } catch { /* closed */ }
   }
 }
 
@@ -1614,6 +2032,13 @@ async function handleChat(req, res) {
     const wantGenerate = isGenerateIntent(message);
     const wantPack = isPackIntent(message);
 
+    // 🔴 上游到底收不收参考图：由 IMG_IMG2IMG_FIELD 决定（默认空 = 不收）。
+    //    2026-12-07 实测 + 官方文档核实：智谱 /images/generations 只收文本，
+    //    我们原来发的 image_urls 被**静默忽略** —— 界面上写着图生图，模型其实没见过那张图。
+    //    所以"带参考图"必须同时满足两件事：用户传了 + 上游收。
+    //    这个判定要在识图**之前**算出来：识图失败的提示语要说清"参考图会不会被送上去"。
+    const supportsRef = Boolean(imgCfg().referenceField);
+
     // 参考图 → 先识图
     let vision = null;
     let visionError = "";
@@ -1625,7 +2050,7 @@ async function handleChat(req, res) {
         const cfg = imgCfg();
         const ext = path.extname(p).slice(1).toLowerCase();
         const mime = ext === "jpg" ? "image/jpeg" : `image/${ext}`;
-        const resp = await fetchWithTimeout(`${cfg.baseUrl}/chat/completions`, {
+        const resp = await fetchUpstream(`${cfg.baseUrl}/chat/completions`, {
           method: "POST",
           headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1651,12 +2076,18 @@ async function handleChat(req, res) {
       } catch (e) {
         vision = null;
         visionError = e.message;
-        // 降级可以，**静默**降级不行 —— 让用户明确知道"这次没参考你的图"。
+        // 降级可以，**静默**降级不行 —— 让用户明确知道"这次识图没成"。
+        // 🔴 文案必须与**实际行为**一致（2026-12-07 真实图生图实测撞见）：
+        //    修掉 FM-09 之后，识图失败**不再**等于"参考图被丢掉" ——
+        //    参考图仍随请求提交，只是场景描述只能靠用户的文字。
+        //    旧文案说"已降级为纯文本生图 / 参考图没有被参考"，是在反向说假话。
         send({
           type: "tool_result",
           name: "vision_analyze",
           level: "warn",
-          content: `⚠️ 识图失败：${e.message}\n→ 本次已降级为「纯文本生图」：**参考图里产品的真实外观没有被参考**，生成结果可能与你的产品不一致。请在预览里核对主图细节（logo、颜色、结构），必要时重试识图，或先手动把产品特征写进指令里。`,
+          content: supportsRef
+            ? `⚠️ 识图失败：${e.message}\n→ 参考图**仍会**随请求提交，但**场景描述只能按你的文字来**（没读到图里的材质/结构/光线）。请在预览里核对主图细节（logo、颜色、结构）；该图型若不支持改原图，会自动改走文生图并另行提示。`
+            : `⚠️ 识图失败：${e.message}\n→ 而且**当前生图上游不接受参考图**（只收文本），所以这张图从头到尾都没参与生成。识图本来只能帮你补场景描述，现在连这一步也没成 —— 结果完全按你的文字生成。请在预览里逐项核对产品细节。`,
         });
       }
     }
@@ -1664,8 +2095,23 @@ async function handleChat(req, res) {
     // 🔴 确定性编排只有一处实现：直接复用浏览器端同一个 runLocalTurn。
     //    这里曾经自己重写了一遍主体抽取 + 简报拼装，结果离线路径修好了、服务端还是旧的
     //    （症状：产品位写着"给这款宠物自动喂食器一整套和，走痛点驱动"）。不要再复制第二份。
+    if (imageKey && !supportsRef) {
+      send({
+        type: "degraded",
+        content: "当前生图上游不接受参考图（智谱 /images/generations 只收文本，官方文档「输入模态：文本」）。已用识图结果改写文字 Prompt，但**生成结果不会保持你原产品的外观**。要真正图生图，请在 .env.local 里把 IMG_IMG2IMG_FIELD 配成你上游支持的字段名（如 image_url / image_urls），或换一个支持参考图的服务商。",
+        reason: "上游不支持图片输入",
+      });
+    }
+
     const turn = runLocalTurn({
       message,
+      // 🔴 参考图必须交给编排层，否则它按"文生图"拼简报与 Prompt，
+      //    而服务端又自己拼一份图生图 Prompt 去出图 —— 两段 Prompt 不是同一个东西。
+      //    2026-12-07 真实图生图实测：界面显示的 Final Prompt 里没有参考图约束，
+      //    实际发出去的却有。用户复制界面上的 Prompt 去别处用，得到的不是同一张图。
+      attachment: imageKey && supportsRef ? { key: imageKey } : null,
+      vision,
+      referenceAttached: supportsRef,
       pack: wantPack,
       explicitTemplateId,
       onEvent: send,
@@ -1675,31 +2121,45 @@ async function handleChat(req, res) {
     // 🔴 这里**只发计划、不自动开跑** —— 一次 14 张是真金白银，必须由用户点确认。
     const pp = packPayload(pack);
     if (pp && pp.total > 1) send({ type: "pack_ready", pack: pp });
-    // 有参考图 → 走图生图（保留产品身份，只换场景），场景描述用识图结果；
-    // 没有参考图 → 用同一套编排算出来的 Prompt（整包取第 1 张）。
-    const finalPrompt = imageKey && vision?.raw
-      ? composeImg2ImgPrompt({
-          target: message,
-          scene: String(vision.raw).slice(0, 600),
-          styleLock: turn.styleLock,
-          templateId: "lifestyle-scene",
-          figure: "scene",
-        }).prompt
-      : (pack ? pack.items[0].prompt : turn.single.prompt);
+    // 🔴 路由与 Prompt 一律取编排层的结论 —— **服务端不再自己拼一份**。
+    //    FM-09 修的是"识图失败就把参考图架空"；这一处修的是它的孪生问题：
+    //    runLocalTurn 已经按 attachment 走对了图生图分支，服务端却又用
+    //    composeImg2ImgAttempt 拼了第二份 Prompt 去出图，于是
+    //    **界面显示的 Prompt（文生图）与实际发出去的 Prompt（图生图）不是同一段**。
+    //    2026-12-07 真实图生图实测撞见：ai_response 里那段 Final Prompt 没有
+    //    "Reference image is mandatory"，而实际请求里有 —— 用户复制界面上的 Prompt
+    //    去别处用，得到的不是同一张图。
+    const imageRoute = turn.route;
+    const img2imgRejected = Boolean(turn.img2imgRejected);
+    const finalPrompt = pack ? pack.items[0].prompt : turn.single.prompt;
+    // 被拒时实际执行的是文生图：mode 必须说真话（否则日志里全是"img2img"，排查时对不上）
+    const actualMode = imageRoute === "img2img" && !img2imgRejected ? "img2img" : "txt2img";
 
     // 出图
     if (wantGenerate && !isNegative(message)) {
       const cfg = imgCfg();
       if (RO_PUBLIC) {
-        // 线上演示版不代客出图：Prompt 已经在上面，额度是站长的。说清楚原因，别只说"失败"。
-        send({ type: "error_message", content: "线上演示版不调用生图接口（避免消耗站长额度），文字与 Prompt 全部正常生成 —— 可以直接把上面那段 Prompt 复制到任意生图工具使用。clone 到本地并填入自己的 key 即可端到端出图。" });
+        // 🔴 A-2：这两处是「**流程跑完了，这一环没跑成**」，不是整轮失败。
+        //    Prompt 已经产出并发出去了，只是没出图 —— 用 error_message（红条）会让用户
+        //    以为整轮失败，连已经拿到的 Prompt 一起丢掉。所以走 degraded（中性气泡）。
+        //    error_message 留给真正的错误（上游 502、参数错、鉴权失败）。
+        send({
+          type: "degraded",
+          content: "线上演示版不调用生图接口（避免消耗站长额度），文字与 Prompt 全部正常生成 —— 可以直接把上面那段 Prompt 复制到任意生图工具使用。clone 到本地并填入自己的 key 即可端到端出图。",
+          reason: "线上只读演示版不代客出图",
+        });
       } else if (!cfg.baseUrl || !cfg.apiKey) {
-        send({ type: "error_message", content: "检测到出图意图，但还没配置图片 API。去「设置」里填 IMG_BASE_URL / IMG_MODEL / IMG_API_KEY，或写进项目根目录的 .env.local（.env 也认，.env.local 优先）后重启服务。" });
+        send({
+          type: "degraded",
+          content: "检测到出图意图，但还没配置图片 API。去「设置」里填 IMG_BASE_URL / IMG_MODEL / IMG_API_KEY，或写进项目根目录的 .env.local（.env 也认，.env.local 优先）后重启服务。",
+          reason: "未配置图片 API Key",
+        });
       } else {
-        send({ type: "tool_call", name: "generate_image", input: { mode: imageKey ? "img2img" : "txt2img" } });
+        send({ type: "tool_call", name: "generate_image", input: { mode: actualMode } });
         try {
           let imageDataUri;
-          if (imageKey) {
+          // 上游不收图片时连 base64 都不用读（大图 base64 会白占几十 MB 内存）
+          if (imageKey && supportsRef) {
             const p = keyToPath(imageKey);
             const ext = path.extname(p).slice(1).toLowerCase();
             const mime = ext === "jpg" ? "image/jpeg" : `image/${ext}`;
@@ -1707,12 +2167,32 @@ async function handleChat(req, res) {
           }
           const r = await callImageAPI({
             prompt: finalPrompt, size: turn.size || "1024x1024", imageDataUri,
+            referenceField: imgCfg().referenceField,
             onProgress: (msg) => send({ type: "tool_result", name: "generate_image", content: msg }),
             signal: ac.signal,
           });
           const { key, filename } = await downloadToGen(r.imageUrl, r.imageB64);
           const secs = ((Date.now() - t0) / 1000).toFixed(1);
-          send({ type: "file_output", filename, url: `/api/blob?key=${encodeURIComponent(key)}`, description: `${r.mode} · ${r.ratio || turn.size || ""} · ${secs}s${r.cost != null ? ` · $${Number(r.cost).toFixed(4)}` : ""}${visionError ? " · ⚠️ 未参考原图（识图失败）" : ""}` });
+          // 🆕 出图台账：出图**不产生 run**，所以单独记一本账（否则复盘时查不到这笔钱）。
+          //    失败也要记（下面的 catch 里记 ok:false）—— 失败那次同样烧了额度或时间。
+          agentMemory?.recordImageCall({
+            mode: r.mode === "img2img" || actualMode === "img2img" ? "img2img" : "txt2img",
+            cost: r.cost, elapsedMs: Date.now() - t0,
+            ratio: r.ratio || turn.size || "", size: r.sizeSent || "", ok: true,
+          });
+          send({ type: "file_output", filename, url: `/api/blob?key=${encodeURIComponent(key)}`, description: `${r.mode} · ${r.ratio || turn.size || ""} · ${secs}s${r.cost != null ? ` · $${Number(r.cost).toFixed(4)}` : ""}${visionError && actualMode === "img2img" ? " · ⚠️ 识图失败：场景描述按文字生成（参考图已提交）" : ""}` });
+          // 🔴 A-3：出图成功后补发 usage 事件 —— 服务端此前**从不**发 usage，
+          //    于是这一轮的耗时与成本在界面上是空白（用户只能靠猜）。
+          //    cost 口径三态：数字照实给；上游没返成本就给 **null**（不是 0 ——
+          //    写 0 等于对外宣称"这次没花钱"，与服务端实际计费对不上，界面在说假话）。
+          send({
+            type: "usage",
+            cost: typeof r.cost === "number" && Number.isFinite(r.cost) ? r.cost : null,
+            duration_ms: Date.now() - t0,
+            note: r.cost != null
+              ? `出图完成（${r.mode}）`
+              : `出图完成（${r.mode}）；上游未返回成本，按「成本未返回」记，不写 0`,
+          });
           // 🔴 画幅被吸附过就必须说：悄悄给一张比例不对的图，用户会拿去直接上架。
           if (r.sizeNote) send({ type: "tool_result", name: "generate_image", level: "warn", content: `⚠️ ${r.sizeNote}` });
           // 🔴 口径对齐（A1）：整套规划 N 条，本链路只执行第 1 条。
@@ -1724,6 +2204,12 @@ async function handleChat(req, res) {
             });
           }
         } catch (e) {
+          // 失败同样记账：这次没拿到图，但额度/时间已经花掉了。
+          // cost 记 null（不知道上游到底扣没扣），**不写 0**。
+          agentMemory?.recordImageCall({
+            mode: actualMode, cost: null, elapsedMs: Date.now() - t0,
+            ratio: turn.size || "", size: "", ok: false, error: e.message,
+          });
           send({ type: "error_message", content: `生图失败：${e.message}` });
         }
       }
@@ -2466,6 +2952,10 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/vision" && req.method === "POST") return await handleVision(req, res);
     if (p === "/api/llm" && req.method === "POST") return await handleLLM(req, res);
     if (p === "/api/chat" && req.method === "POST") return await handleChat(req, res);
+    // Agent：规划 + 执行（只读演示版已由 WRITE_ROUTES 关掉）
+    if (p === "/api/agent/run" && req.method === "POST") return await handleAgentRun(req, res);
+    if (p === "/api/agent/stream" && req.method === "POST") return await handleAgentStream(req, res);
+    if (p === "/api/agent/history" && req.method === "GET") return handleAgentHistory(req, res, url);
     if (p === "/api/keywords") return handleKeywords(req, res, url);
     if (p === "/api/keyword-roots" && req.method === "GET") return handleKeywordRootsGet(req, res);
     if (p === "/api/keyword-roots" && req.method === "POST") return await handleKeywordRootsPost(req, res);

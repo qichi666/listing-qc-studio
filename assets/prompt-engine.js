@@ -11,6 +11,7 @@
  */
 
 import { TEMPLATES, TEMPLATE_LIST, KEYWORD_INDEX } from "./templates.js";
+import { IMG2IMG_FIT, img2imgFit } from "./img2img-fit.js";
 
 /* ───────────────────────── 铁律常量表 ───────────────────────── */
 
@@ -765,9 +766,14 @@ export function matchTemplate(text, explicitOrOptions) {
 const CATEGORY_WORDS = {
   beauty: ["护肤", "精华", "面霜", "口红", "面膜", "洗面奶", "化妆品", "美妆", "skincare", "serum", "cream", "makeup"],
   electronics: ["耳机", "充电", "蓝牙", "音箱", "键盘", "鼠标", "手机", "电脑", "摄像头", "earbud", "charger", "speaker", "keyboard", "camera"],
-  food: ["咖啡", "茶", "零食", "食品", "坚果", "调味", "饮料", "coffee", "tea", "snack", "food", "sauce"],
+  /* 🔴 食品词必须写**具体形态**，不能只写"咖啡 / 茶"（2026-12-07 修）。
+   *    缺陷：`咖啡` 与 `杯` 同时命中时是平票，按对象顺序 food 先赢 ——
+   *    「陶瓷咖啡杯」被判成**食品**，category_tips 变成「细节微距 + 礼盒包装」，
+   *    P6 还会套上食品专属的健康声明词表。杯子是器皿，不是食物。
+   *    改成「咖啡豆 / 咖啡粉 / 茶叶 / 茶包」：既保住真食品，又不让器皿被误吞。 */
+  food: ["咖啡豆", "咖啡粉", "速溶咖啡", "茶叶", "茶包", "零食", "食品", "坚果", "调味", "饮料", "coffee bean", "ground coffee", "tea bag", "snack", "food", "sauce"],
   fashion: ["衬衫", "连衣裙", "外套", "T恤", "裤", "鞋", "包", "帽", "shirt", "dress", "jacket", "shoes", "bag"],
-  home: ["家居", "收纳", "厨房", "杯", "盘", "锅", "枕", "灯", "清洁", "home", "kitchen", "storage", "cup", "lamp"],
+  home: ["家居", "收纳", "厨房", "杯", "壶", "盘", "锅", "枕", "灯", "清洁", "咖啡机", "home", "kitchen", "storage", "cup", "lamp"],
   jewelry: ["项链", "耳环", "戒指", "手链", "首饰", "宝石", "necklace", "earring", "ring", "bracelet", "jewelry"],
   pet: ["宠物", "猫", "狗", "猫砂", "牵引", "pet", "cat", "dog", "litter", "harness"],
   outdoor: ["户外", "露营", "登山", "帐篷", "背包", "outdoor", "camping", "hiking", "tent"],
@@ -778,11 +784,333 @@ export function detectCategory(text) {
   for (const [cat, words] of Object.entries(CATEGORY_WORDS)) {
     for (const w of words) if (t.includes(w.toLowerCase())) hits.push({ cat, w });
   }
-  if (!hits.length) return { category: null, reason: "未识别出品类，跳过 category_tips" };
+  if (!hits.length) return { category: null, reason: "未识别出品类，跳过 category_tips", fragility: fragilityOf(null) };
   const count = {};
   for (const h of hits) count[h.cat] = (count[h.cat] || 0) + 1;
   const category = Object.entries(count).sort((a, b) => b[1] - a[1])[0][0];
-  return { category, reason: `命中品类词：${hits.filter((h) => h.cat === category).map((h) => h.w).join("、")}` };
+  return { category, reason: `命中品类词：${hits.filter((h) => h.cat === category).map((h) => h.w).join("、")}`, fragility: fragilityOf(category) };
+}
+
+/* ─────────────── 从一句话里抠出「产品主体」 ───────────────
+ * 为什么值得单独写一段、而不是 `replace` 一把梭：
+ * 主体会被拼进每一张图的 Prompt（"Subject and scene: ___"），抽脏了 14 张图全脏。
+ * 之前用一串顺序 replace，会把 "帮我给这款宠物自动喂食器做一整套主图和详情页，走痛点驱动"
+ * 抽成 "给这款宠物自动喂食器一整套和，走痛点驱动" —— 连风格指令都被当成了产品名。
+ * 现在的做法是三步：先从句里挑出「不是风格指令」的那一句 → 再切掉图类型之后的部分 → 最后剥噪声前后缀。
+ */
+
+/** 图类型 / 平台词：出现在它之后的内容都不属于产品名 */
+const IMG_TOKEN = /(白底主图|白底图|主图|详情页|A\+|信息图|场景图|氛围图|社媒图|小红书图|小红书|TikTok图|买家秀|爆炸图|包装图|平铺图|微距图|细节图|多角度图|海报|banner|图片|图(?![一-龥]))/i;
+
+/**
+ * 🔴 英文图类型词。
+ * 跨境场景里用户**大量直接写英文**（"make a product photo for wireless earbuds"），
+ * 而原来整套抽取逻辑（IMG_TOKEN / STYLE_CLAUSE / NOISE_*）**全是中文模式**：
+ * 英文指令词不在噪声表里 → 整句话被当成产品名。
+ * 这直接导致产品位写着 "make me a product photo for wireless bluetooth earbuds"。
+ */
+const IMG_TOKEN_EN = /\b(white ?background|main image|hero image|product photo|product shot|product image|lifestyle (?:photo|shot|image)|detail page|listing image|infographic|poster|banner|mockup|render|picture|image|photo|shot)\b/i;
+
+/**
+ * 🔴 英文语序陷阱："a product photo **of / for** X" —— 产品在**图类型之后**。
+ * 中文习惯是「X + 图类型」，直接沿用 `slice(0, 图类型位置)` 会把产品名整段切掉。
+ * 所以必须**先**识别 of/for 结构，取后半段当候选。
+ */
+const IMG_FOR_OF = /(?:photos?|images?|pictures?|shots?|renders?|visuals?|mockups?)\s+(?:of|for)\s+(.+)$/i;
+
+/** 风格 / 驱动 / 规格指令从句的识别词（命中即认为这句不是产品名） */
+const STYLE_CLAUSE = /(痛点|情绪|视觉|风格|调性|氛围|高级|简约|ins风|北欧|日系|复古|科技感|促销|节日|圣诞|黑五|Prime|大促|走.{0,6}驱动|驱动型|对比|偏冷|偏暖|干净|留白|主色|配色|色值|色号|色卡|色系|色调)/i;
+/**
+ * 英文风格从句。
+ * ⚠️ 刻意**不收** `tech` / `clean` 这类词 —— 它们太容易出现在正常品名里
+ * （"Tech Organizer" / "Clean Brush"），收进来会把产品名当风格句过滤掉。
+ */
+const STYLE_CLAUSE_EN = /\b(pain[- ]?point|visual|emotional|emotion|aesthetic|style|vibe|mood|premium|luxury|minimal(?:ist)?|scandinavian|nordic|japandi|vintage|retro|sale|promo|christmas|black friday|prime day|driven|moody|vibrant)\b/i;
+
+/** 噪声：反复剥到不再变化为止（`+` 让相邻噪声一次剥干净）
+ *  🔴 顺序敏感：必须先剥「给/把」再剥「我」。
+ *     否则 "给我们的硅胶婴儿餐盘" 会被 `给我` 抢先吃掉，剩成 "们的硅胶婴儿餐盘"（踩过）。
+ *     去掉裸 `给我`，改成 给→我 两轮剥，`我们的` 也就能整体剥掉。
+ */
+const NOISE_LEAD = [
+  /^(?:帮我|帮忙|请|麻烦|我想|我要|我需要|可以|能不能|可不可以|你好|你|下|然后|接着)+/,
+  /^(?:给|把|对|用|按照|按|基于|参考|针对|为)+/,
+  /^(?:这款|这个|这一款|这|一款|一个|一种|一张|这张|这种|我们的|我们|我的|我家|本款|该款|这款产品|产品|此款|此|那款|那个|我|们)+/,
+  /^(?:是|就是|为|叫做|叫|有)+/,
+  /**
+   * 🔴 刻意**不收** `拍` 与 `画`：它们太容易是品名的第一个字
+   *    （"拍立得相机" 会被剥成 "立得相机"、"画框" 会被剥成 "框" 然后判成无产品 ——
+   *    2026-12-07 真实图生图实测撞见）。这两个动词作为**句首指令**时，
+   *    后面几乎总跟量词，交给 `INLINE_CMD` / `NOISE_QUANT_TAIL` 处理即可。
+   */
+  /^(?:做|生成|设计|制作|搞|弄|写|输出|来|出|要|需要|重新|再)+/,
+];
+/**
+ * 英文前导指令词（顺序同理：先剥长短语，再剥冠词/介词）
+ * 🔴 组后必须带 `\b`：否则 "do" 会把 "dog harness" 啃成 "g harness"、
+ *    "the" 会把 "theory book" 啃成 "ory book"（踩过）。
+ */
+const NOISE_LEAD_EN = [
+  /^(?:please|pls|hey|hi|hello|can you|could you|would you|i'?d like|i would like|i want|i need|help me|give me|show me|make me|come up with|generate|create|design|draw|render|produce|build|make|do)+\b[\s,]*/i,
+  /^(?:a|an|the|some|one|of|for|about|with|on|to|in|my|our|your|its)+\b[\s,]*/i,
+  /^(?:product|item|listing|ecommerce|e-?commerce|amazon|shop|store)+\b[\s,]*/i,
+];
+/** 尾部动词（"…餐盘出一套"剥完量词后会剩个"出"） */
+const NOISE_VERB_TAIL = /(?:做|生成|设计|画|制作|搞|弄|写|输出|出|拍|来|再|重新|要|需要)+$/;
+/** 尾部营销形容词（"…做一张爆款主图" 会剩个 "爆款"） */
+const NOISE_ADJ_TAIL = /(?:爆款|爆品|热销|新款|大牌|高级感|高级|质感|大片感|大片|氛围感|简约|精品|同款|吸睛|亮眼|带感)+$/;
+/** 尾部量词短语（"…做一整套" / "…出 3 张"） */
+const NOISE_QUANT_TAIL = /(?:做|生成|设计|画|制作|搞|弄|写|输出|拍|来|再|重新)?(?:一|两|三|四|五|六|几|\d+)?(?:整|全)?(?:套|张|个|份|组|版)(?=$)/;
+/**
+ * 🔴 句子**中间**的「动词 + 量词」（不是句尾）。
+ *    实测：`给这款宠物饮水机生成一张居家客厅场景图` 截到「场景图」后，
+ *    剩 "…宠物饮水机生成一张居家客厅"，尾部规则只认句尾 → 剥不掉 → 主体被污染。
+ *    ⚠️ 动词后必须跟量词，否则会误伤 "拍立得" / "画框" 这类正常品名。
+ */
+const INLINE_CMD = /(?:生成|制作|设计|输出|画|做|拍)(?:一|两|三|四|五|六|几|\d+)?(?:整|全)?(?:套|张|个|份|组|版)/;
+/**
+ * 🔴 尾部平台/渠道词（"…做一套**亚马逊**主图"）。
+ *    没有这条时：截到「主图」之后剩下 "陶瓷咖啡杯做一套亚马逊"，
+ *    量词不在句尾 → NOISE_QUANT_TAIL 匹配不到 → 主体被抽成
+ *    "陶瓷咖啡杯做一套亚马逊"（2026-12-07 在 Agent 真跑里撞见）。
+ *    剥掉平台词之后量词回到句尾，下一轮循环自然把 "做一套" 也剥干净。
+ *    ⚠️ 只收渠道/平台名，不收"跨境/电商"这类可能是品名一部分的词。
+ */
+const NOISE_PLATFORM_TAIL = /(?:亚马逊|amazon|淘宝|天猫|京东|拼多多|独立站|listing|A\+)\s*$/i;
+/** 英文尾部收尾语 —— ⚠️ 刻意不收 set/pack/bundle：它们是正常品名（"gift set" / "3-pack"） */
+const NOISE_VERB_TAIL_EN = /(?:\b(?:for me|please|thanks|asap|right now|directly|now|images?|photos?|pictures?|shots?|renders?)\b[\s,]*)+$/i;
+const NOISE_ADJ_TAIL_EN = /(?:\b(?:premium|high[- ]end|luxury|viral|best[- ]selling|trendy|aesthetic)\b[\s,]*)+$/i;
+const NOISE_QUANT_TAIL_EN = /(?:\b(?:a|one|two|three|four|five|six|\d+)?\s?(?:full|whole|complete|entire)?\s?(?:sets?|bundles?)\b)$/i;
+const NOISE_EDGE = /^[的，,。.、:：;；!！?？\s"'“”‘’「」【】()（）]+|[的，,。.、:：;；!！?？\s"'“”‘’「」【】()（）]+$/g;
+
+/** 以「风格副词 + 风格词」开头的从句 = 纯风格指令（"走视觉驱动" / "要高级感"），不是产品名 */
+const STYLE_ONLY_LEAD = /^(?:走|要|偏|偏向|用|更|保持|按|做成)/;
+const STYLE_ONLY_LEAD_EN = /^(?:go|goes|use|used|make it|keep it|be|with a|in a|in an|using)\b/i;
+
+/**
+ * 🔴 用于「整句是否只有图类型词」的**严格版** token（去掉裸 `图`）。
+ * 裸 `图` 只该用来**截断**（"…产品图"），不能用来判空 ——
+ * 否则 "图钉"/"图书架" 这类品名会被自己的第一个字误判成无产品。
+ */
+const IMG_TOKEN_STRICT = /(白底主图|白底图|主图|详情页|A\+|信息图|场景图|氛围图|社媒图|小红书图|小红书|TikTok图|买家秀|爆炸图|包装图|平铺图|微距图|细节图|多角度图|海报|图片|banner)/i;
+
+/** 图类型前置标签（"主图：X" / "main image: X"）—— 切标签而不是整体丢弃 */
+const LABEL_ZH = /^[^：:]{0,8}(?:主图|详情页|场景图|氛围图|信息图|爆炸图|包装图|平铺图|微距图|海报)\s*[：:]\s*/;
+const LABEL_EN = /^[a-z ]{0,24}?\b(?:main image|hero image|product photo|product image|product shot|detail page|banner|poster)\b\s*[:：-]\s*/i;
+
+/** 噪声剥离 + 判定。`truncated` 表示这段是被「图类型」截断过的（残渣需额外检查） */
+function cleanCore(input, truncated) {
+  let s = String(input || "");
+  // 🔴 `orig` 是噪声剥离**之前**的原文。
+  //    纯风格句判定必须看原文 —— 尾部形容词会被 NOISE_ADJ_TAIL_EN 先剥掉，
+  //    "go premium" 剥完只剩 "go"、"make it look premium" 只剩 "it look"，就再也认不出来了（踩过）。
+  const orig = s;
+  for (let i = 0; i < 8; i++) {
+    const before = s;
+    for (const re of NOISE_LEAD) s = s.replace(re, "");
+    for (const re of NOISE_LEAD_EN) s = s.replace(re, "");
+    s = s.replace(NOISE_VERB_TAIL, "").replace(NOISE_ADJ_TAIL, "").replace(NOISE_QUANT_TAIL, "").replace(NOISE_PLATFORM_TAIL, "");
+    s = s.replace(NOISE_VERB_TAIL_EN, "").replace(NOISE_ADJ_TAIL_EN, "").replace(NOISE_QUANT_TAIL_EN, "");
+    s = s.replace(NOISE_EDGE, "").trim();
+    if (s === before) break;
+  }
+  s = s.replace(NOISE_EDGE, "").trim();
+
+  // 🔴 少于 2 个字符 = 抽取失败（"出" / "一张" 这种不是产品名）。
+  //    宁可返回空、由调用方兜底，也不要把半截垃圾拼进 14 张图的 Prompt。
+  if (s.length < 2) return "";
+
+  // 纯风格指令从句（"走视觉驱动" / "go premium"）—— 收窄判定：必须以风格副词起头 + 含风格词。
+  // 收窄是为了不误杀带风格词的品名（如"氛围灯"）。
+  // ⚠️ 用 `orig`（剥噪声前）判，不能用剥完的 `s`。
+  if (STYLE_ONLY_LEAD.test(orig) && STYLE_CLAUSE.test(orig)) return "";
+  if (STYLE_ONLY_LEAD_EN.test(orig) && STYLE_CLAUSE_EN.test(orig)) return "";
+
+  // 🔴 被图类型截过 → 再检查剩下的残渣是不是纯风格/数量词。
+  //    用来挡 "做一张促销海报 banner，走视觉驱动" 这类**根本没有产品名**的输入
+  //    （截完剩 "一张促销"，看着像主体，其实是残渣）。
+  //    只在「截过」时才判，避免误杀本身带风格词的品名（如"氛围灯"）。
+  if (truncated) {
+    const residue = s
+      .replace(/[的了和与及、，,。.\s]/g, "")
+      .replace(/(?:一|两|三|四|五|六|几|\d+)/g, "")
+      .replace(/(?:整|全|张|个|套|份|组|版)/g, "")
+      .replace(new RegExp(STYLE_CLAUSE.source.replace(/^\/|\/i$/g, ""), "gi"), "")
+      .replace(new RegExp(STYLE_CLAUSE_EN.source.replace(/^\/|\/i$/g, ""), "gi"), "");
+    if (residue.length < 2) return "";
+  }
+  return s;
+}
+
+/** 把单个从句清洗成候选主体；洗不出有意义的东西就返回 "" */
+function cleanCandidate(clause) {
+  let s = String(clause || "");
+
+  // ① 英文 of/for 语序优先：「a product photo for wireless earbuds」→ 取后半段
+  const fo = IMG_FOR_OF.exec(s);
+  if (fo) return cleanCore(fo[1], false);
+
+  // ② 🔴 整句除图类型词外别无他物（"hero image" / "主图" / "make me a product photo"）
+  //    → 这是**没有产品名**，必须在这里判掉。
+  //    否则尾部那个 "image" 会被 NOISE_VERB_TAIL_EN 当收尾语吃掉，残下 "hero" 冒充主体（踩过）。
+  const g = (re) => new RegExp(re.source, re.flags.replace("i", "") + "gi");
+  const noImg = s.replace(g(IMG_TOKEN_STRICT), " ").replace(g(IMG_TOKEN_EN), " ");
+  if (!cleanCore(noImg, false)) return "";
+
+  // ③ 「产品名 + 图类型」语序：切掉图类型之后的部分
+  const m = s.match(IMG_TOKEN) || s.match(IMG_TOKEN_EN);
+  const truncated = !!(m && m.index > 0);
+  if (truncated) s = s.slice(0, m.index);
+
+  // ③b 🔴 截断后仍夹着「动词 + 量词」时，从这里再切一刀。
+  //     实测（2026-12-07 真实图生图）："给这款宠物饮水机生成一张居家客厅场景图"
+  //     截到「场景图」后剩 "给这款宠物饮水机生成一张居家客厅"，
+  //     尾部动词规则只在**句尾**生效，中间夹着的"生成一张"剥不掉 →
+  //     主体变成 "宠物饮水机生成一张居家客厅"，被拼进每一张图的 Prompt。
+  //     ⚠️ 必须要求**动词后跟量词**：裸动词会误伤 "拍立得" / "画框" 这类正常品名。
+  const inline = INLINE_CMD.exec(s);
+  if (inline && inline.index >= 2) {
+    // 🔴 只在"切完左边还剩产品"时才切。
+    //    "给我做一张 350ml 陶瓷咖啡杯的" 里动词在**产品之前**，
+    //    一刀切下去只剩"给我"→ 主体被判成空（踩过：350ml 陶瓷咖啡杯 变成 ""）。
+    const head = cleanCore(s.slice(0, inline.index), truncated);
+    if (head) s = s.slice(0, inline.index);
+  }
+
+  // ④ 图类型在开头（"主图：X" / "main image: X"）→ 切前导标签，而不是整体丢弃
+  s = s.replace(LABEL_ZH, "").replace(LABEL_EN, "");
+
+  return cleanCore(s, truncated);
+}
+
+/**
+ * 抽出产品主体。
+ * 🔴 逐句尝试（不是只挑一句就定案）："帮我出一张白底主图，产品是无线蓝牙耳机" 里
+ *    前半句洗完是空的，必须能退到后半句。全部失败返回 ""，由调用方给占位符。
+ * 🔴 **按原句顺序试，不按长度排序**（2026-12-07 修）：中文习惯把产品名说在前面，
+ *    而"主色 #1A3A2E 与 #E8D5B7"这类从句往往更长 —— 按长度排序会让**颜色从句抢走主语**，
+ *    产品名整个消失，14 张图的 Prompt 全部丢掉产品（"陶瓷咖啡杯，主色 #1A3A2E 与 #E8D5B7"
+ *    曾抽成"主色 #1A3A2E 与 #E8D5B7"）。顺序试失败再退回长度降序，兼容"前半句是废话"的写法。
+ */
+export function extractSubject(message) {
+  const raw = String(message || "").trim();
+  if (!raw) return "";
+
+  const clauses = raw.split(/[，,。.；;！!？?\n]+/).map((s) => s.trim()).filter(Boolean);
+  const plain = clauses.filter((c) => !STYLE_CLAUSE.test(c) && !STYLE_CLAUSE_EN.test(c));
+  // 原句顺序优先；plain 全空（整句都是风格指令）时退回原句本身
+  const first = plain.length ? plain : clauses;
+  // 兜底顺序：长度降序（"前半句洗空了"这类必须能退到后面更长的从句）
+  const queue = [...first, ...[...first].sort((a, b) => b.length - a.length)];
+
+  let primary = "";
+  let primaryClause = "";
+  for (const c of queue) {
+    const got = cleanCandidate(c);
+    if (got) { primary = got; primaryClause = c; break; }
+  }
+  // 纯风格指令（"做一张促销海报，走视觉驱动"）没有产品名 → 返回空，让调用方兜底
+  if (!primary) return "";
+
+  // 🔴 颜色从句不参与"选主语"，但必须补回主体里 —— 否则用户说的"奶油色 米白 燕麦色"
+  //    整段丢失，Prompt 的色板就只能吃 Style Lock 的默认值。
+  //    判据复用 hexify（色词→hex 的同一张表），外加显式 hex，避免再维护第二份颜色表。
+  //    ⚠️ 必须先 `cleanExtra` 再判色：直接拿原句判，"帮我出一张**白**底主图"里的"白"
+  //    会被当成颜色词，把整句图类型指令补进主体（踩过）。
+  const extras = clauses
+    .filter((c) => c !== primaryClause)
+    .map((c) => cleanExtra(c))
+    .filter((c) => c && (hexify(c).applied.length > 0 || /#[0-9A-Fa-f]{6}/.test(c)))
+    .slice(0, 2);
+
+  return [primary, ...extras].join("，").slice(0, 120);
+}
+
+/** 颜色从句的清洗：切掉图类型之后的部分 + 剥前导指令词（"奶油色 米白 燕麦色 场景图" → "奶油色 米白 燕麦色"） */
+function cleanExtra(clause) {
+  let s = String(clause || "");
+  const m = s.match(IMG_TOKEN) || s.match(IMG_TOKEN_EN);
+  if (m && m.index > 0) s = s.slice(0, m.index);
+  s = s.replace(LABEL_ZH, "").replace(LABEL_EN, "");
+  for (let i = 0; i < 4; i++) {
+    const before = s;
+    for (const re of NOISE_LEAD) s = s.replace(re, "");
+    s = s.replace(NOISE_EDGE, "").trim();
+    if (s === before) break;
+  }
+  return s.trim();
+}
+
+/**
+ * 图生图的「场景描述」单一实现。
+ *
+ * 🔴 为什么必须收成一处：之前这条链在两个地方各写了一遍 ——
+ *    server.mjs 用 `String(vision.raw).slice(0, 600)`，
+ *    orchestrator 用 `vision?.analysis?.summary || extractSubject(message) || "new environment"`。
+ *    两份实现的**优先级不同**（服务端先用 raw、浏览器端先用 summary），
+ *    于是同一张参考图在服务端与浏览器端会得到不同的场景描述 —— 界面说不清差异从哪来。
+ *    现在只有这一份实现：服务端与浏览器端调用它，得到同一个结果。
+ *
+ * 优先级（先到先得）：
+ *   1. visionAnalysis.summary —— 识图模型给出的结构化场景描述，信息量最大；
+ *   2. visionRaw 截断 600 字 —— **仅在 analysis 缺失时**才用（服务端旧路径就是这个口径，
+ *      保留它才能让服务端换成调用本函数后 Prompt 不变）；
+ *   3. extractSubject(message) —— 都没有时，至少从用户自己的话里拿到产品名；
+ *   4. "new environment" —— 什么都不剩时的占位符。
+ *
+ * ⚠️ server.mjs:2032 目前仍是第二实现（`String(vision.raw).slice(0,600)`）。
+ *    本函数落地后应由服务端改为调用它 —— 本批不改 server.mjs（第二批接线）。
+ */
+export function buildImg2ImgScene({ visionRaw, visionAnalysis, message } = {}) {
+  const summary = String(visionAnalysis?.summary || "").trim();
+  if (summary) return summary;
+  // 🔴 analysis 缺失（含解析失败）时，raw 顶替 analysis 的位置 —— 不是垫底。
+  //    因为服务端聊天路径只存 raw（没有 analysis），若把 raw 排到最后，
+  //    服务端换成调用本函数后场景描述会从「识图原文」退化成「产品名」，Prompt 质量下降。
+  //    "缺失"含两种形态：字段没给，或给了但是**空对象**（上游解析失败会返回 {}）——
+  //    空对象里没有任何信息，当它不存在处理，raw 才顶得上。
+  const analysisMissing = !visionAnalysis || Object.keys(visionAnalysis).length === 0;
+  if (analysisMissing) {
+    const raw = String(visionRaw || "").trim();
+    if (raw) return raw.slice(0, 600);
+  }
+  const subject = extractSubject(message);
+  // 🆕 没有识图时，场景词往往就写在用户那句里（"…生成一张**居家客厅**场景图"）。
+  //    只退到产品名会让 Prompt 变成 "New scene and styling: 宠物饮水机" —— 那不是场景。
+  //    （2026-12-07 真实图生图实测撞见：识图 429 → 场景描述退化成产品名。）
+  const sceneWords = extractSceneWords(message, subject);
+  if (sceneWords) return sceneWords;
+  if (subject) return subject;
+  return "new environment";
+}
+
+/**
+ * 从用户原话里抠「场景词」：去掉产品名、去掉指令动词与量词、去掉图类型词，剩下的就是场景。
+ * 抠不出（剩余不足 2 字）返回空串，由调用方退到产品名。
+ *
+ * 例：`给这款宠物饮水机生成一张居家客厅场景图` → `居家客厅`
+ */
+export function extractSceneWords(message, subject = "") {
+  const raw = String(message || "").trim();
+  if (!raw) return "";
+  // 只看含图类型词的那一句；没有就退第一句
+  const clauses = raw.split(/[，,。.；;！!？?\n]+/).map((s) => s.trim()).filter(Boolean);
+  let line = clauses.find((c) => IMG_TOKEN.test(c) || IMG_TOKEN_EN.test(c)) || clauses[0] || "";
+  // 切掉图类型之后的部分
+  const m = line.match(IMG_TOKEN) || line.match(IMG_TOKEN_EN);
+  if (m && m.index > 0) line = line.slice(0, m.index);
+  // 去产品名（只去掉真正出现的那一段，不做模糊匹配）
+  if (subject) {
+    const core = String(subject).split("，")[0];
+    if (core && line.includes(core)) line = line.replace(core, " ");
+  }
+  // 去指令动词 + 量词 + 前导噪声
+  line = line.replace(INLINE_CMD, " ");
+  for (const re of NOISE_LEAD) line = line.replace(re, "");
+  line = line.replace(NOISE_QUANT_TAIL, "").replace(NOISE_VERB_TAIL, "");
+  line = line.replace(/^(?:的|在|于|放到|放在|摆到|摆在|置于|用于)+/, "").trim();
+  line = line.replace(/[的，,。.、:：;；!！?？\s]+$/g, "").trim();
+  return line.length >= 2 ? line.slice(0, 60) : "";
 }
 
 /* ───────────────────────── 铁律 1：颜色规范化 ───────────────────────── */
@@ -1147,15 +1475,9 @@ export function composePrompt({
   if (complianceNotes.length) blocks.push("Compliance note: " + complianceNotes.join(" "));
 
   // 交付前核对：文件层面的事（元数据 / 打标 / 如实性），与 Prompt 无关，所以单独走一条通道。
-  const deliveryChecklist = [];
-  if (isMain) {
-    deliveryChecklist.push(`slot 1 必须是**实物拍摄**。${AMAZON_MAIN_IMAGE.sourceTier.mainImageNoAi}`);
-  } else {
-    deliveryChecklist.push(AMAZON_MAIN_IMAGE.aiMetadata);
-  }
-  if (!isMain && peopleScenes) {
-    deliveryChecklist.push("图里出现照片级写实 AI 人像时，A+ 上传要同时勾「AI-generated」和「AI-generated people」两项披露。");
-  }
+  // 🔴 走共用函数：txt2img 与 img2img 两条路径的核对项必须一致，否则用户会以为
+  //    某条已经核过了（因为另一条路径的清单里有）。
+  const deliveryChecklist = buildDeliveryChecklist({ isMain, peopleScenes, category });
 
   return {
     prompt: blocks.join("\n"),
@@ -1183,8 +1505,136 @@ export function composePrompt({
   };
 }
 
+/**
+ * 图生图的四元组保留项。
+ * 🔴 这四项是"参考图能提供、而文字描述提供不了"的事实 —— 改写 Prompt 时
+ *    只能靠它们把产品钉住，所以任何图生图 Prompt 都必须带上。
+ */
+const IMG2IMG_BASE_PRESERVE = ["product identity", "pattern", "colors", "material"];
+
+/**
+ * 出图路径判定：**有参考图 → 图生图，否则 → 文生图**。
+ *
+ * 🔴 为什么必须收成一处（本函数是唯一实现）：
+ *    之前这条规则散在浏览器端与服务端各写一遍，两边都判错过 ——
+ *    服务端那条是"有 imageKey **且** 识图成功"才走图生图，
+ *    于是识图一失败，带参考图的请求就**静默退回文生图**：
+ *    参考图被丢掉，模型照着文字重新设计了一个产品（用户以为在改自己的图）。
+ *    识图失败只该影响**场景描述**，不该影响**走哪条路**。
+ *
+ * @param {object} p
+ * @param {object|null} p.attachment 浏览器侧附件（{ key, url, filename }）
+ * @param {string|null} p.imageKey   服务端侧的图片 key
+ * @returns {"img2img"|"txt2img"}
+ */
+export function pickImageRoute({ attachment = null, imageKey = null } = {}) {
+  return (attachment || imageKey) ? "img2img" : "txt2img";
+}
+
+/**
+ * 路由 → 组装器。调用方拿到的是**真正会执行的那个函数**，
+ * 于是"带附件必须走 composeImg2ImgPrompt"这条规则可以被机器核对到函数本身，
+ * 而不是靠"大家记得这么写"的约定。
+ *
+ * @param {"img2img"|"txt2img"} route
+ * @returns {typeof composeImg2ImgPrompt | typeof composePrompt}
+ */
+export function composerForRoute(route) {
+  return route === "img2img" ? composeImg2ImgPrompt : composePrompt;
+}
+
+/**
+ * 品类脆弱性表：这一代模型最容易翻车的品类。
+ *
+ * 🔴 为什么按品类分级而不是一刀切：服装/鞋包对**面料垂坠与人体比例**的要求，
+ *    正是当前模型最容易翻车的地方（手、比例、垂坠都靠不住）。
+ *    其他品类没有这个风险 —— 给同样的警告只会稀释注意力（狼来了）。
+ *    新增高危品类时改这一张表就够，检测与提醒都从这里读。
+ */
+export const CATEGORY_FRAGILITY = { fashion: "high" };
+
+/** 品类 → 脆弱性等级（"high" / "low"）。识别不出来的品类一律按 low 处理。 */
+export function fragilityOf(category) {
+  return CATEGORY_FRAGILITY[category] || "low";
+}
+
+/**
+ * 交付前核对项：图内中文笔画。
+ * 🔴 为什么单列一条：这一代模型写中文时缺笔/错字/结构乱是**高频**失败，
+ *    而它在成图里一眼就能看出来 —— 不列进核对清单，就等于默认它不会发生。
+ */
+const CHECK_CJK_STROKES =
+  "图内中文需放大 200% 逐字核对笔画（AI 生成的中文常缺笔、错字、结构乱，须逐字人工确认）。";
+
+/**
+ * 交付前核对项：品类脆弱性。
+ * 🔴 提醒强度按等级分档：high 时给一句明确的"必须人工核对 + 备选做法"，
+ *    low 时只留一句常规提醒 —— 每一张图都喊一遍高危，警告就等于没警告。
+ */
+export function fragilityCheck(category) {
+  return fragilityOf(category) === "high"
+    ? "⚠️ 品类脆弱性「高」（服装/鞋包）：面料垂坠与人体比例是这一代模型最容易翻车的地方，出图后必须逐张人工核对版型与比例，必要时改用平铺或挂拍。"
+    : "品类脆弱性「低」：常规品类，仍需人工核对成图与实物的细节一致性。";
+}
+
+/**
+ * 交付前核对清单（文件层面 / 成图层面，与 Prompt 无关）。
+ *
+ * 🔴 为什么抽成共用函数：txt2img 与 img2img 是两条不同的组装路径，
+ *    但"交付前要核什么"是同一件事 —— 各写一份就会漂移（某一路径漏了核对项，
+ *    用户就会以为那条已经核过了）。
+ *
+ * @param {object} p
+ * @param {boolean} p.isMain       亚马逊首图位（必须是实物拍摄，不涉及 AI 生成质量）
+ * @param {boolean} p.peopleScenes 成图含照片级写实 AI 人像
+ * @param {string|null} p.category  品类（决定脆弱性提醒的强度）
+ */
+function buildDeliveryChecklist({ isMain = false, peopleScenes = false, category = null } = {}) {
+  const list = [];
+  if (isMain) {
+    list.push(`slot 1 必须是**实物拍摄**。${AMAZON_MAIN_IMAGE.sourceTier.mainImageNoAi}`);
+    // 🔴 首图位是实物照片，模型不参与生成 → 中文笔画 / 品类脆弱性两条都是"AI 生成质量"问题，
+    //    放在这里只会让人以为首图也需要核 AI 缺陷。首图真正要核的是"如实性"，上面那条已经说了。
+    return list;
+  }
+  list.push(AMAZON_MAIN_IMAGE.aiMetadata);
+  list.push(CHECK_CJK_STROKES);
+  if (peopleScenes) {
+    list.push("图里出现照片级写实 AI 人像时，A+ 上传要同时勾「AI-generated」和「AI-generated people」两项披露。");
+  }
+  list.push(fragilityCheck(category));
+  return list;
+}
+
+/**
+ * 图生图时「参考图怎么用」的正反例对照（面向模型与用户）。
+ *
+ * 🔴 为什么放在 prompt-engine（纯函数模块）而不是 orchestrator：
+ *    这段文案是**契约**，浏览器端与服务端都要出同一份。
+ *    放在 orchestrator 里，服务端（server.mjs）将来想复用就得把浏览器模块 import 进来 ——
+ *    那是把"服务端依赖浏览器"变成常态。契约沉到纯函数层，两边各取一份，天然不会分叉。
+ *
+ * 🔴 为什么是「正反例并排」而不是只写正确做法：
+ *    模型最容易走偏的就是"参考图只是灵感"这一步。只写"要保留产品身份"，
+ *    模型仍会把它理解成"参考风格即可"。把错误推理与正确做法摆在一起，堵的是同一条推理路径。
+ */
+export const IMG2IMG_USAGE_CONTRAST = [
+  "- ❌ 用户要换场景，所以走文生图 → ✅ 场景换、主体不变：必传 imageKey，走图生图",
+  "- ❌ 参考图只是灵感来源，可以重新设计 → ✅ 参考图是产品外观的唯一依据：颜色 / 材质 / 印花不得改",
+];
+
 /** 图生图 Prompt：保留产品身份，改造场景/姿态/光线/风格 —— 不写 preserve composition */
-export function composeImg2ImgPrompt({ target, scene, styleLock, templateId = "lifestyle-scene", figure = "scene", sizeRatio = "1:1", extraNegative = [] }) {
+export function composeImg2ImgPrompt({ target, scene, styleLock, templateId = "lifestyle-scene", figure = "scene", sizeRatio = "1:1", extraNegative = [], category = null, referenceAttached = true }) {
+  // 🔴 先查模板适不适合图生图：信息图/尺寸图/多角度网格/包装这类图型，
+  //    靠"改原图"做不出来（文字与标注必须重绘、网格必须与原图逐格对齐），
+  //    硬做只会产出一张"看着像但不是那个图型"的图 —— 比直接拒掉更糟。
+  const fit = img2imgFit(templateId);
+  if (!fit.supported) {
+    return {
+      prompt: "",
+      meta: { mode: "img2img", templateId, img2imgRejected: true, reason: fit.reason },
+    };
+  }
   const spec = FIGURE_SPEC[figure] || FIGURE_SPEC.scene;
   const blocks = [];
   if (styleLock) blocks.push(styleLock);
@@ -1194,9 +1644,94 @@ export function composeImg2ImgPrompt({ target, scene, styleLock, templateId = "l
   blocks.push(`Lighting and material: soft directional light, physically accurate material response.`);
   blocks.push(negativeConstraints(templateId, extraNegative));
   blocks.push("preserving the original product identity, pattern, colors and material.");
+  // 模板额外的保留项（比例 / 版型贴合 / 部件顺序…）—— 必须同时进 Prompt 与 meta，
+  // 否则 meta 说"保留了比例"而 Prompt 根本没提，meta 就在说假话。
+  const preserved = [...new Set([...IMG2IMG_BASE_PRESERVE, ...(fit.preserve || [])])];
+  const extras = preserved.filter((p) => !IMG2IMG_BASE_PRESERVE.includes(p));
+  if (extras.length) blocks.push(`Also preserve unchanged: ${extras.join(", ")}.`);
+  // 🔴 给模型看的硬约束：模型看到"换个场景"很容易自行解释成"重新设计一个新产品"，
+  //    于是参考图被降级成"灵感参考"（参考项目用 ❌ 反例清单堵这条推理路径）。
+  //    我方是确定性编排，不需要那套清单，只需要一句不容误解的硬约束。
+  //    ⚠️ 但只有在**参考图真的随请求发出**时才写这句。上游不接受图片输入时
+  //    仍然写 "Reference image is mandatory"，就是给模型下一条它无法执行的命令
+  //    （2026-12-07 实测：智谱官方 /images/generations 只收文本，image_urls 被静默忽略）。
+  if (referenceAttached) {
+    blocks.push("Reference image is mandatory: treat it as the only source of truth for the product's appearance. Do NOT redesign, reinterpret, restyle, or invent a new product, and do NOT fall back to a text-to-image interpretation of the request.");
+  } else {
+    blocks.push("No reference image is attached: preserve the product identity described above exactly (silhouette, proportions, colors, material, and distinctive parts). Do NOT invent a different product or a different design language.");
+  }
+  const cat = category || detectCategory(target).category;
   return {
     prompt: blocks.join("\n"),
-    meta: { mode: "img2img", templateId, figure, ratio: toRatioText(sizeRatio), preserved: ["product identity", "pattern", "colors", "material"] },
+    meta: {
+      mode: "img2img",
+      templateId,
+      // 参考图是否真的随请求发出（上游能力 + 配置共同决定）。
+      // 简报与前端要据此说人话：false 时**不许**出现"已参考原图"这类表述。
+      referenceAttached: Boolean(referenceAttached),
+      figure,
+      figureLabel: spec.label,
+      productPct: spec.productPct,
+      whitespacePct: spec.whitespacePct,
+      ratio: toRatioText(sizeRatio),
+      preserved,
+      // 🔴 图生图不跑 hexify（不重写用户的话），但简报要读这些字段 ——
+      //    缺字段会让简报表格渲染成 undefined，所以这里显式给空数组而不是省略。
+      hexApplied: [],
+      hexUnrecognized: [],
+      complianceNotes: [],
+      deliveryChecklist: buildDeliveryChecklist({ isMain: false, peopleScenes: false, category: cat }),
+    },
+  };
+}
+
+/**
+ * 图生图的一次尝试（**跨端唯一实现**）。
+ *
+ * 🔴 为什么必须抽成一处：服务端与浏览器端都要回答同一串问题 ——
+ *    「这一轮匹配到的图型，能不能靠改原图做出来？不能的话怎么办？」
+ *    之前服务端写死 `templateId: "lifestyle-scene"`（于是选了信息图也拿场景图口径），
+ *    浏览器端写 `img2imgFit(m.id).supported ? m.id : "lifestyle-scene"`（偷偷换图型、不告诉用户）。
+ *    两份实现 = 两套真相，用户看到的和界面说的对不上。现在只有这一份。
+ *
+ * 🔴 契约（调用方**必须**照做，违反就是本项目最贵的一类失败）：
+ *   · rejected === true 时，`built.prompt` 是**空串**。
+ *     空 Prompt 绝不能发给上游、也绝不能塞进简报当"正常 Prompt"——
+ *     上游收到空串要么报错，要么自己编一段；简报里出现空代码块，用户会以为"图生好了"。
+ *     调用方必须改走文生图，并把 `reason` 转达给用户。
+ *   · rejected === false 时，`built.prompt` 一定非空。
+ *
+ * @param {object} p
+ * @param {string} p.templateId 当轮匹配到的模板 id（图型由它决定，不是写死的）
+ * @param {string} p.target      用户原话
+ * @param {string} p.scene       场景描述（由 buildImg2ImgScene 产出）
+ * @param {string} [p.styleLock]
+ * @param {string} [p.sizeRatio]
+ * @param {string|null} [p.category]
+ * @returns {{templateId:string, scene:string, supported:boolean, fit:object,
+ *            built:{prompt:string, meta:object}, rejected:boolean, reason:string}}
+ */
+export function composeImg2ImgAttempt({
+  templateId, target, scene, styleLock, sizeRatio = "1:1", category = null, extraNegative = [], referenceAttached = true,
+} = {}) {
+  const fit = img2imgFit(templateId);
+  // 🔴 图型跟着模板走，不写死 "scene"：
+  //    模板决定构图口径（FIGURE_SPEC），写死 scene 等于选了模板却不认模板 —— 与选型白做同义。
+  const figure = figureForTemplate(templateId);
+  const built = composeImg2ImgPrompt({
+    target, scene, styleLock, templateId, figure, sizeRatio, category, extraNegative, referenceAttached,
+  });
+  // 🔴 拒掉的判据取"或"：不只看 meta.img2imgRejected，也看 prompt 是不是空串。
+  //    少一个判据，就等于把"meta 字段改名"这种 innocuous 变更变成"空 Prompt 被当正常 Prompt 发出去"。
+  const rejected = Boolean(built?.meta?.img2imgRejected) || !built?.prompt;
+  return {
+    templateId,
+    scene,
+    supported: fit.supported,
+    fit,
+    built,
+    rejected,
+    reason: rejected ? (built?.meta?.reason || fit.reason || "该图型不能靠改原图做出来") : "",
   };
 }
 
@@ -1372,4 +1907,4 @@ export function auditPlan(plan) {
   return problems;
 }
 
-export { TEMPLATES, TEMPLATE_LIST, SIZE_BY_FIGURE, PROMPT_MAX_CHARS };
+export { TEMPLATES, TEMPLATE_LIST, SIZE_BY_FIGURE, PROMPT_MAX_CHARS, IMG2IMG_FIT, img2imgFit };

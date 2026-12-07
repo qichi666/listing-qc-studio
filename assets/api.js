@@ -171,6 +171,34 @@ export async function postChat({ message, imageKey, templateId, onEvent, signal 
   return streamSSE(resp, onEvent, signal);
 }
 
+/**
+ * Agent 编排（SSE）。和 postChat 的区别：这里**不做本地意图判断**，
+ * 一句话直接交给服务端的规划器拆步骤 —— 所以它能看到"这一步为什么失败"。
+ *
+ * 断线重连由浏览器自己发起时带不上 body，所以这里显式把 runId 放进 query：
+ * 服务端优先用 query 里的 runId 找事件日志，找不到再回退到 body。
+ */
+export async function postAgent({ goal, ctx = {}, answers = null, sessionId = "", runId = "", confirm = false, onEvent, signal }) {
+  const resp = await fetch(apiUrl("/api/agent/stream"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ goal, ctx, answers, sessionId, runId, confirm: confirm === true }),
+    signal,
+  });
+  if (!resp.ok || !resp.body) {
+    const text = await resp.text().catch(() => "");
+    throw new Error(`/api/agent/stream HTTP ${resp.status}: ${text.slice(0, 300)}`);
+  }
+  return streamSSE(resp, onEvent, signal);
+}
+
+/** 最近的运行记录（trace 面板打开时拉一次）。只读接口，演示版也能用。 */
+export async function getAgentHistory(limit = 8) {
+  const resp = await fetch(apiUrl(`/api/agent/history?limit=${limit}`));
+  if (!resp.ok) throw new Error(`/api/agent/history HTTP ${resp.status}`);
+  return resp.json();
+}
+
 export async function uploadImage(file) {
   const form = new FormData();
   form.append("file", file);

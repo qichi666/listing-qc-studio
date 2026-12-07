@@ -34,6 +34,7 @@ const CN = {
   browser: COUNTS["browser-selftest"],
   mcp: COUNTS["mcp-selftest"],
   keywords: COUNTS["keywords-selftest"],
+  agent: COUNTS.agent,
 };
 const THREE = CN.selftest + CN.server + CN.browser;
 
@@ -44,8 +45,8 @@ const GROUPS = [
     note: "启动入口、页面骨架与零依赖声明。除了 `.env.example`，根目录不放业务逻辑。",
     files: [
       ["package.json", "零依赖声明与 npm 脚本；`type: module` 与 `engines.node>=20.15` 是整站能跑起来的前提", "—"],
-      ["index.html", "8 个视图的 DOM 骨架，不含业务逻辑（逻辑全在 `assets/app.js`）", "—"],
-      ["server.mjs", "零依赖 HTTP 服务：25 个接口、静态白名单、Host / 同源校验、SSRF 拦截、配置原子写、SSE 转发", "由 `node server.mjs` 直接启动"],
+      ["index.html", "5 个视图的 DOM 骨架，不含业务逻辑（逻辑全在 `assets/app.js`）", "—"],
+      ["server.mjs", "零依赖 HTTP 服务：26 个接口、静态白名单、Host / 同源校验、SSRF 拦截、配置原子写、SSE 转发", "由 `node server.mjs` 直接启动"],
       ["server-public.mjs", "线上部署入口：只覆盖 HOST / PUBLIC_HOSTS / LISTING_NO_KEY_WRITE 三个环境变量，其余全部复用 `server.mjs`", "由 `node server-public.mjs` 启动"],
       [".env.example", "全部配置项的样例，密钥一律留空", "复制为 `.env.local` 后填写"],
       [".github/workflows/keywords.yml", "每周定时采集词库（周一 02:17 UTC + 手动触发）：跑采集器 → 跑词库自检 → 提交快照。失败不覆盖旧数据，job 会红", "由 GitHub Actions 触发"],
@@ -58,6 +59,8 @@ const GROUPS = [
       ["assets/app.js", "前端外壳：视图路由、SSE 事件分发、消息渲染、各视图绑定、图片库与产物面板、Rufus / 竞品两张卡的渲染", "`ICONS` / `iconSvg`"],
       ["assets/api.js", "传输层：配置读写、探活（成功 60s / 失败 5s 双档 TTL）、SSE 解析、上传 / 生图 / 识图 / LLM 请求", "`probeServer` `streamSSE` `generateImage` `callVision` 等"],
       ["assets/orchestrator.js", "编排层：意图判定（含否定）、画幅解析、主体抽取、`runLocalTurn` 七步流程；浏览器与服务端共用同一份", "`runLocalTurn` `runTurn` `isNegative` `parseRatio` `extractSubject`"],
+      ["assets/img2img-fit.js", "图生图适用性表：per-template 判断「这张参考图能不能当参考」（5 个模板明确拒绝 + 保留要素清单）。**刻意与生成物 `templates.js` 分开** —— 生成物不手改，判断单独成表", "`IMG2IMG_FIT` `img2imgFit`"],
+      ["assets/failure-modes.js", "失败模式反查表：11 条「症状 → 原因 → 护栏 → 所在层」，护栏指向真实存在的函数而不是 grep 字符串；`guardCoverage()` 自报覆盖率", "`FAILURE_MODES` `guardExists` `guardCoverage`"],
       ["assets/prompt-engine.js", "规则引擎：色板 / 占比 / 信息架构 / 否定清单 / 角度景别 / Style Lock / 模板匹配 / Prompt 组装 / 机械自检 / 画幅映射表", "`composePrompt` `planImagePack` `auditPlan` `matchTemplate` `RATIO_PIXELS`"],
       ["assets/listing.js", "Listing 规则与字段：28 条质检规则（每条带可执行的 `fix`）、关键词挖掘、草稿生成、后台字段导出、Flat File CSV、覆盖度分析（支持 `targets` 分组）、多竞品对比", "`lintListing` `generateListingDraft` `exportListingFields` `analyzeCoverage`"],
       ["assets/score.js", "健康分（项目自定义加权）：8 维权重单源、硬规则命中封顶 55、扣分项带 ruleId/source/fix、缺数据的维度不参与计分（按已计权重归一）", "`scoreListing` `SCORE_DIMS` `gradeOf`"],
@@ -93,21 +96,42 @@ const GROUPS = [
     ],
   },
   {
+    dir: "agent/",
+    note: "Agent 编排层（2026-12-06，W1–W6）。**判断逻辑全在这里的纯函数里**，`server.mjs` 只负责收请求、发 SSE 事件。单 Agent 三段式：Planner 拆步骤 → Executor 按 DAG 执行 → Critic 判「这次交付成不成立」。",
+    files: [
+      ["agent/index.mjs", "唯一出口：只导出 `registry`（不导出工具实现）与纯函数，避免调用方绕过注册表直接跑工具", "`registry` `plan` `runPlan` `critique` `runAgent` `createMemory` `createRunLog`"],
+      ["agent/envelope.mjs", "统一信封：`{ok,data,evidence,confidence,cost_ms,equiv_class,handle,error}`；置信度越界返回 `null`（不夹取、不猜 0.8），证据只认带 `source` 的条目", "`okEnvelope` `failEnvelope` `normalizeConfidence` `evidenceFromHits` `checkEnvelope`"],
+      ["agent/registry.mjs", "工具白名单与调用入口：参数校验（不做类型强转）→ run → 包信封 → 由 registry 测 `cost_ms`；等价类只有同类可互替，`control` 不参与降级", "`createRegistry` `validateArgs` `EQUIV` `canDowngrade`"],
+      ["agent/tools.mjs", "13 个工具的真实实现（质检 / 预校验 / 覆盖度 / 词频 / 权重 / 快照 / 搜索建议 / 出图 Prompt / 图包规划 / 主体抽取 / 驱动力诊断 / 模板匹配 / 反问）。全部复用 `assets/` 里的同一份纯函数，不另写一套", "`TOOLS`"],
+      ["agent/planner.mjs", "Planner：模型计划（温度 0）→ 校验 DAG（幻觉工具 / 重复 id / 依赖缺失 / 成环 / 超 12 步 / 出网 >3 / 反问必须是终点）→ 失败退确定性规则计划 → 都不行如实失败", "`plan` `validatePlan` `planByRules` `extractJSON` `MAX_STEPS`"],
+      ["agent/executor.mjs", "Executor：拓扑执行、`@s1.terms[*].term` 数据绑定、失败重试 1 次、等价类降级（有下游就不降级）、未确认写操作挡成 `blocked`、逐事件回调", "`runPlan` `bindArgs` `resolveRef` `MAX_RETRY`"],
+      ["agent/critic.mjs", "Critic：任务级 rubric + 9 类检查（失败 / 跳过 / 步数不足 / 禁用工具 / 无证据 / 缺字段 / 置信度 / 空跑），归因到 `cause_class` 并给有界 `fix_ops`；规则拦截只上报、不给绕过", "`critique` `buildRubric` `CAUSE` `MAX_FIX_OPS`"],
+      ["agent/loop.mjs", "主循环：规划 → 执行 → 评审 →（最多 1 次）重规划；反问即暂停；写操作先给预览、确认后才执行；结论如实（不把 P 级问题包装成部分成功）", "`runAgent` `MAX_REPLAN`"],
+      ["agent/memory.mjs", "三库记忆（run / session / pref），落盘 `data/agent/memory.json`（tmp + rename 原子替换）。`forScoring()` **故意不返回 prefs**，让「偏好不进分数」可被断言", "`createMemory` `createMemoryCore` `LIMITS`"],
+      ["agent/runlog.mjs", "内存里的运行事件日志（8 次运行 × 400 事件），支持 SSE 断线按 `Last-Event-ID` 续传；未知 runId 返回 `null` 而不是空数组", "`createRunLog`"],
+    ],
+  },
+  {
     dir: "tools/",
     note: "自检与构建脚本。自检脚本**只读**业务代码，且一律把数据目录重定向到临时目录，不碰真实数据。",
     files: [
       ["tools/selftest.mjs", `${CN.selftest} 条断言：纯函数行为 + 源码级静态断言（28 条规则逐条的 fix、hits[].why/fix、覆盖度扩展向后兼容、CSV 往返、零 process.cwd()），不联网、不写盘`, "由 `node tools/selftest.mjs` 运行"],
       ["tools/verify-server.mjs", `${CN.server} 条断言：真起服务打接口（SSRF / 目录穿越 / Host / 同源 / 配置原子写 / 打包下载 / 外部数据源门禁 / 无账号时的示例数据 / 词根覆盖层 / CSV 导出 / 历史对比）`, "由 `node tools/verify-server.mjs` 运行"],
-      ["tools/browser-selftest.mjs", `${CN.browser} 条断言：CDP 驱动无头浏览器，点遍 8 个视图并跑采集→对比闭环、外部数据源的示例入口、词库页默认收起的 6 个折叠区与双覆盖率渲染`, "由 `node tools/browser-selftest.mjs` 运行"],
+      ["tools/browser-selftest.mjs", `${CN.browser} 条断言：CDP 驱动无头浏览器，点遍 5 个视图并跑采集→对比闭环、外部数据源的示例入口、词库页默认收起的 6 个折叠区与双覆盖率渲染`, "由 `node tools/browser-selftest.mjs` 运行"],
       ["tools/collect-keywords.mjs", "每周词库采集器：词根覆盖层 → 搜索建议（194 条基线）→ 类目榜单 → ASIN；合并上一份保 firstSeen，同日重跑写 `-2` 不覆盖，落一份 <40KB 的历史投影。一句话都不通时**拒绝写盘**（exit 2）；非 US 站点未实测则默认拒绝（exit 4，须显式 `--allow-unverified`）", "由 `node tools/collect-keywords.mjs` 运行，`--dry-run` 用 fixture 跑完整管线"],
       ["tools/keywords-selftest.mjs", `${CN.keywords} 条断言：种子表口径、ASIN 字段对齐、合并唯一性、陈旧四态边界、采集器实跑（dry-run 到临时目录）、失败不覆盖、状态文件与文件锁、词面契约、词根覆盖层冲突语义、站点文件路径、历史投影体积、两期词 / ASIN 对比`, "由 `node tools/keywords-selftest.mjs` 运行"],
       ["tools/fixtures/keywords/dry-run.json", "**自检专用假数据**（不是真实抓取结果）：6 个词根 × 若干建议词 + 3 个类目的 ASIN。只为验证管线", "被 --dry-run 与 keywords-selftest 读取"],
       ["tools/fixtures/external/sellersprite-demo.json", "**示例数据**（`demo: true`，12 个词）：给没有卖家精灵账号的人先看清「导入之后长什么样」。只读仓库里的这一份，不写 `data/external/`", "被 `/api/external/terms?demo=1` 读取（设置页「没有账号？看示例对比」）"],
       ["tools/mcp-selftest.mjs", `${CN.mcp} 条断言：真起 MCP 进程、真灌 JSON-RPC，验 stdout 纯度 / 工具契约 / 「未判定 ≠ 通过」口径 / 客户端配置可用性；另用本地 mock 服务验 Streamable HTTP 客户端（SSE/JSON 双格式、会话 id、超时、401）与外部词表归一；结尾硬断言 \`data/\` 一字节未变`, "由 `node tools/mcp-selftest.mjs` 运行"],
+      ["tools/agent-selftest.mjs", `${CN.agent} 条断言：注册表白名单（含原型链）、参数校验、信封、证据、等价类、真实工具调用、Planner 的 DAG 校验、Executor 的重试 / 降级 / 未确认写操作拦截、runlog 续传、Critic 归因、三库记忆、主循环的有界重规划与反问暂停`, "由 `node tools/agent-selftest.mjs` 运行"],
+      ["tools/agent-eval.mjs", "离线评测：40 条金标 / 160 个判定点，覆盖规则意图、计划层注入（坏计划被拒 + 规则接管）、执行层注入（超时 / 报错 / 降级）、质量层（无证据 / 缺字段）；P0 判据只有一条 —— 「无证据却判通过」", "由 `node tools/agent-eval.mjs` 运行"],
+      ["tools/fixtures/agent-gold.json", "评测金标（**人工写的期望**，不是跑出来再抄回去的结果）：A 规则意图 15 / B 计划层注入 10 / C 执行层注入 8 / D 质量层 7", "被 agent-eval.mjs 读取"],
+      ["tools/fixtures/agent-eval-result.json", "最近一次评测结果快照（判定点逐条结论），用于对比回归", "由 agent-eval.mjs 写入"],
       ["tools/assert-count.mjs", "断言数守卫：实际少于期望就算失败（删断言/循环集合变小都会红），多于期望只提示去更新期望值", "被三套自检 import"],
       ["tools/expected-counts.json", "断言数期望值（唯一事实源）。只许上调，下调必须有理由", "被 tools/assert-count.mjs 读取"],
       ["tools/build-templates.mjs", "从参考仓的模板 JSON 生成 `assets/templates.js`，含必填字段校验与回读校验", "由 `node tools/build-templates.mjs` 运行"],
       ["tools/check-doc-numbers.py", "核对文档里的行数 / 断言数 / 文件数是否与磁盘一致（文档会安静地说出过期数字，所以需要机器核对）", "由 `python tools/check-doc-numbers.py` 运行"],
+      ["tools/postprocess_image.py", "成图后处理（只做像素变换不做判断）：--raw 导出 RGBA 供 Node 共用纯函数体检；--bake 按服务端拍板的 action 铺白 / 裁切 / 居中到 2000×2000，右下角水印区明确排除在铺白之外", "由 `server.mjs` 在出图后调用，依赖 Pillow + numpy"],
       ["tools/mcp-setup.mjs", "一键生成 6 份客户端配置到 `data/mcp-setup/`（claude-code / claude-desktop / cursor / vscode / codex / workbuddy）；**绝不覆盖**客户端已有配置", "由 `node tools/mcp-setup.mjs` 运行，`--list` 只看不写"],
       ["tools/schedule-weekly.ps1", "Windows 计划任务注册（周日晚 22:00）：node 绝对路径 + IgnoreNew 并发策略 + 日志落 `data/keywords/logs/`；`-DryRun` 只打印不注册", "由 `powershell -File tools/schedule-weekly.ps1 -DryRun` 查看"],
       [SELF, "生成本合集（只读）：按目录结构输出树、清单与全文", "由 `node tools/export-sources.mjs` 运行"],
@@ -150,8 +174,10 @@ const GROUPS = [
     files: [
       ["docs/SPEC-P0-1-rufus.md", "Rufus 检查模块的规格即契约：15 条 EARS 验收标准 + 15 条主动登记的已知边界", "—"],
       ["docs/decisions/ADR-001-rufus-module.md", "架构决策记录（MADR）：把每条验收标准落成可机械验证的 fixture", "—"],
+      ["docs/decisions/ADR-002-externals-不加权重.md", "架构决策记录（MADR）：**明确不做**「给 externals 快照加权重」这条路（C5 路径①）。三条理由 + 三条重评触发条件 + 承认代价 —— 记录「为什么不改」和记录「改了什么」一样重要", "—"],
       ["docs/整合方案-竞品关键词进工作台.md", "竞品关键词整合的可执行方案：能力盘点、形态决策、五阶段步骤、删除清单、风险登记", "—"],
       ["docs/测试盲区清单.md", "**全绿不等于对**：按「坏了会怎样」排序的盲区清单（外部站点改版、真实 API 漂移、IndexedDB 边界、规则本身、视觉/可达性、浏览器矩阵），含明确「不做」的清单与加断言的口径", "—"],
+      ["docs/Agent评测报告-2026-12-06.md", "Agent 离线评测报告：40 条金标 / 160 个判定点逐条结论、P0 判定口径、四类故障注入的期望与实际对照", "由 `node tools/agent-eval.mjs` 重新生成"],
     ],
   },
 ];
@@ -329,7 +355,7 @@ GROUPS.forEach((g, gi) => {
 /* ── 附录 A：HTTP 接口 ────────────────────────────────────────── */
 w("## 附录 A · HTTP 接口一览");
 w("");
-w("服务端共 25 个接口，全部同源、无第三方依赖。写接口一律要求 `Content-Type: application/json` 且同源（防 CSRF）；线上只读实例会额外把写接口全部挡成 403。");
+w("服务端共 26 个接口，全部同源、无第三方依赖。写接口一律要求 `Content-Type: application/json` 且同源（防 CSRF）；线上只读实例会额外把写接口全部挡成 403。");
 w("");
 w("| 方法 | 路径 | 作用 | 备注 |");
 w("|---|---|---|---|");

@@ -198,3 +198,28 @@ export function nextHistoryPath(env = process.env, site = null, date = new Date(
   }
   return join(dir, `${day}-99.json`);
 }
+
+/**
+ * 历史摘要里的**采集成本字段**（C8：预算初值 / 已用 / 本轮耗时）。
+ *
+ * 🔴 为什么要有这个读侧函数：采集器现在往 history 摘要里多写三个顶层标量，
+ *    但**现存的历史文件里没有这三个字段**（那是 2026-12-07 之前写的）。
+ *    读侧必须显式处理「字段不存在」这一形态：
+ *      · 缺字段 → **null**（明确「这份记录里没有这个数」）
+ *      · 有字段 → 原样给数字
+ *    🔴 **零迁移、零回填**：绝不为了迁就新代码去改旧历史文件 ——
+ *       改旧文件等于「为了迁就新代码去改旧事实」，那是另一种说谎。
+ *       所以这里只做**读时归一化**，落盘历史一个字节都不动。
+ *
+ * @param {object} hist 一份 history 摘要的解析结果
+ * @returns {{budgetPlanned: number|null, budgetUsed: number|null, elapsedMs: number|null}}
+ */
+export function historyCostFields(hist) {
+  const h = hist && typeof hist === "object" ? hist : {};
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return {
+    budgetPlanned: num(h.budgetPlanned),
+    budgetUsed: num(h.budgetUsed),
+    elapsedMs: num(h.elapsedMs),
+  };
+}

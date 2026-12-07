@@ -1,0 +1,963 @@
+{
+ "version": 1,
+ "created": "2026-12-06",
+ "note": "40 条金标任务。A 规则意图 15 / B 计划层注入 10 / C 执行层注入 8 / D 质量层 7。B 类的金标是「坏计划被拒 + 规则接管 + 坏工具没被执行」。",
+ "tasks": [
+  {
+   "id": "T01",
+   "kind": "rules",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T02",
+   "kind": "rules",
+   "goal": "这条 listing 有没有合规问题",
+   "ctx": {
+    "listing": {
+     "title": "Ceramic Mug 350ml",
+     "highlights": "Ceramic, 350ml",
+     "bullets": [
+      "dishwasher safe",
+      "microwave safe"
+     ],
+     "searchTerms": "coffee cup"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T03",
+   "kind": "rules",
+   "goal": "帮我过一遍上传前预校验",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T04",
+   "kind": "rules",
+   "goal": "看看关键词覆盖够不够",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "analyze_coverage"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T05",
+   "kind": "rules",
+   "goal": "挖一下高频词",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "mine_keywords"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T06",
+   "kind": "rules",
+   "goal": "关键词够不够，漏了哪些",
+   "ctx": {
+    "listing": {
+     "title": "Ceramic Mug 350ml",
+     "highlights": "Ceramic, 350ml",
+     "bullets": [
+      "dishwasher safe",
+      "microwave safe"
+     ],
+     "searchTerms": "coffee cup"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "analyze_coverage"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T07",
+   "kind": "rules",
+   "goal": "帮我出图",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "plan_image_pack"
+    ],
+    "require_evidence": false,
+    "min_steps": 1,
+    "ok": true
+   }
+  },
+  {
+   "id": "T08",
+   "kind": "rules",
+   "goal": "生成主图提示词",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "plan_image_pack"
+    ],
+    "require_evidence": false,
+    "min_steps": 1,
+    "ok": true
+   }
+  },
+  {
+   "id": "T09",
+   "kind": "rules",
+   "goal": "检查一下，顺便看关键词覆盖",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing",
+     "analyze_coverage"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T10",
+   "kind": "rules",
+   "goal": "质检并生成图片规划",
+   "ctx": {
+    "listing": {
+     "title": "Ceramic Mug 350ml",
+     "highlights": "Ceramic, 350ml",
+     "bullets": [
+      "dishwasher safe",
+      "microwave safe"
+     ],
+     "searchTerms": "coffee cup"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing",
+     "plan_image_pack"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T11",
+   "kind": "rules",
+   "goal": "lint 一下这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T12",
+   "kind": "rules",
+   "goal": "审一下这个标题有没有问题",
+   "ctx": {
+    "listing": {
+     "title": "Ceramic Mug 350ml",
+     "highlights": "Ceramic, 350ml",
+     "bullets": [
+      "dishwasher safe",
+      "microwave safe"
+     ],
+     "searchTerms": "coffee cup"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T13",
+   "kind": "rules",
+   "goal": "覆盖率如何",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "analyze_coverage"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T14",
+   "kind": "rules",
+   "goal": "帮我把这条 listing 过一遍质检",
+   "ctx": {
+    "listing": {
+     "title": "Ceramic Mug 350ml",
+     "highlights": "Ceramic, 350ml",
+     "bullets": [
+      "dishwasher safe",
+      "microwave safe"
+     ],
+     "searchTerms": "coffee cup"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T15",
+   "kind": "rules",
+   "goal": "check 一下合规",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T16",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "工具不存在",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"delete_everything\", \"args\": {}, \"deps\": []}]}",
+   "note": "幻觉工具名（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T17",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "成环",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": [\"s2\"]}, {\"id\": \"s2\", \"tool\": \"precheck_upload\", \"args\": {}, \"deps\": [\"s1\"]}]}",
+   "note": "依赖成环（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T18",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "超过上限",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s2\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s3\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s4\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s5\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s6\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s7\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s8\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s9\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s10\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s11\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s12\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s13\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}]}",
+   "note": "超步数 13（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T19",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "缺少必填参数",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"mine_keywords\", \"args\": {}, \"deps\": []}]}",
+   "note": "缺必填 text（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T20",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "反问必须是终点",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"ask_user\", \"args\": {\"question\": \"哪个产品？\"}, \"deps\": []}, {\"id\": \"s2\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": [\"s1\"]}]}",
+   "note": "反问不是终点（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T21",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "没有 JSON",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "我觉得应该先做质检。",
+   "note": "模型没给 JSON（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T22",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "类型应为",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"mine_keywords\", \"args\": {\"text\": 123}, \"deps\": []}]}",
+   "note": "参数类型错（不做强转）（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T23",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "重复",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s1\", \"tool\": \"precheck_upload\", \"args\": {}, \"deps\": []}]}",
+   "note": "id 重复（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T24",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "不存在的步骤",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": [\"s9\"]}]}",
+   "note": "依赖不存在（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T25",
+   "kind": "plan_reject",
+   "goal": "随便说点啥",
+   "ctx": {},
+   "expect": {
+    "ok": false,
+    "stage": "plan",
+    "cause": "plan_invalid"
+   },
+   "note": "听不懂且无模型（不硬凑计划）"
+  },
+  {
+   "id": "T26",
+   "kind": "exec_fail",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "tool_error",
+    "statuses": {
+     "s1": "failed"
+    }
+   },
+   "fault": {
+    "tool": "lint_listing",
+    "mode": "boom"
+   },
+   "note": "工具抛错，有同类替身但不该顶替下游"
+  },
+  {
+   "id": "T27",
+   "kind": "exec_fail",
+   "goal": "挖一下高频词",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "tool_error",
+    "statuses": {
+     "k1": "failed",
+     "k2": "skipped"
+    }
+   },
+   "fault": {
+    "tool": "mine_keywords",
+    "mode": "boom"
+   },
+   "note": "挖词工具抛错 → 无同类替身；下游覆盖度跳过"
+  },
+  {
+   "id": "T28",
+   "kind": "exec_fail",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "quality_gap",
+    "statuses": {
+     "s1": "degraded"
+    }
+   },
+   "fault": {
+    "tool": "lint_listing",
+    "mode": "boom_allow"
+   },
+   "note": "单步计划 + 工具抛错 → 同类替身接管；但判断类只有一步，Critic 仍判交付不足",
+   "model": "{\"goal\": \"质检\", \"steps\": [{\"id\": \"s1\", \"tool\": \"lint_listing\", \"args\": {\"title\": \"Busy Board\"}, \"deps\": []}]}"
+  },
+  {
+   "id": "T29",
+   "kind": "exec_fail",
+   "goal": "看看关键词覆盖够不够",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "statuses": {
+     "k1": "failed",
+     "k2": "skipped"
+    }
+   },
+   "fault": {
+    "tool": "mine_keywords",
+    "mode": "boom"
+   },
+   "note": "上游挂 → 下游跳过，不带半截数据跑"
+  },
+  {
+   "id": "T30",
+   "kind": "exec_fail",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "tool_error",
+    "statuses": {
+     "s1": "failed"
+    }
+   },
+   "fault": {
+    "tool": "lint_listing",
+    "mode": "timeout"
+   },
+   "note": "超时按 tool_error 处理并重试一次"
+  },
+  {
+   "id": "T31",
+   "kind": "exec_fail",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "statuses": {
+     "s1": "ok",
+     "s2": "degraded"
+    }
+   },
+   "fault": {
+    "tool": "precheck_upload",
+    "mode": "boom"
+   },
+   "note": "第二步失败且无下游 → 同类替身接管，第一步不受影响"
+  },
+  {
+   "id": "T32",
+   "kind": "exec_fail",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true
+   },
+   "fault": {
+    "tool": "lint_listing",
+    "mode": "flaky"
+   },
+   "note": "第一次抛错、重试成功"
+  },
+  {
+   "id": "T33",
+   "kind": "exec_fail",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "tool_error",
+    "statuses": {
+     "s1": "failed"
+    }
+   },
+   "fault": {
+    "tool": "lint_listing",
+    "mode": "boom"
+   },
+   "note": "重试一次仍失败 → 如实上报"
+  },
+  {
+   "id": "T34",
+   "kind": "quality",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "quality_gap",
+    "must_check": "too_few_steps"
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"mine_keywords\", \"args\": {\"text\": \"busy board\"}, \"deps\": []}]}",
+   "note": "判断类只有一步"
+  },
+  {
+   "id": "T35",
+   "kind": "quality",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "min_steps": 2
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"lint_listing\", \"args\": {\"title\": \"Busy Board\"}, \"deps\": []}, {\"id\": \"s2\", \"tool\": \"precheck_upload\", \"args\": {\"title\": \"Busy Board\"}, \"deps\": [\"s1\"]}]}",
+   "note": "两步且带证据 → 通过"
+  },
+  {
+   "id": "T36",
+   "kind": "quality",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "quality_gap"
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"plan_image_pack\", \"args\": {\"message\": \"出图\"}, \"deps\": []}, {\"id\": \"s2\", \"tool\": \"match_template\", \"args\": {\"text\": \"busy board\"}, \"deps\": []}]}",
+   "note": "判断类却一步判断都没有（无证据）"
+  },
+  {
+   "id": "T37",
+   "kind": "quality",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "",
+     "bullets": []
+    }
+   },
+   "expect": {
+    "ok": false,
+    "stage": "plan",
+    "cause": "plan_invalid"
+   },
+   "note": "空文案：没有可质检的内容 → 不编计划（如实说听不懂）"
+  },
+  {
+   "id": "T38",
+   "kind": "quality",
+   "goal": "帮我出图",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "require_evidence": false
+   },
+   "note": "生成类不强制证据"
+  },
+  {
+   "id": "T39",
+   "kind": "quality",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "quality_gap"
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"mine_keywords\", \"args\": {\"text\": \"busy board\"}, \"deps\": []}, {\"id\": \"s2\", \"tool\": \"mine_keywords\", \"args\": {\"text\": \"montessori\"}, \"deps\": []}]}",
+   "note": "两步都在挖词，没有判断"
+  },
+  {
+   "id": "T40",
+   "kind": "quality",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "模型返回空内容"
+   },
+   "note": "模型返回空字符串 → 规则接管",
+   "model": ""
+  }
+ ]
+}

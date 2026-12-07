@@ -119,6 +119,9 @@ _counts_raw = json.loads((ROOT / "tools" / "expected-counts.json").read_text(enc
 CN = {k: int(v) for k, v in _counts_raw.items() if not k.startswith("_")}
 THREE = CN["selftest"] + CN["verify-server"] + CN["browser-selftest"]
 FIVE = THREE + CN["mcp-selftest"] + CN["keywords-selftest"]
+# 🔴 2026-12-06 起 test:all 串上第六套 agent（86 条）。旧文档里"五套 1532"这种
+#    历史口径**允许继续存在**（它是当时的事实），但新写的"六套"必须等于 SIX。
+SIX = FIVE + CN["agent"]
 nums = {"selftest": CN["selftest"], "server": CN["verify-server"], "browser": CN["browser-selftest"]}
 
 SUITE_OF = [
@@ -127,6 +130,7 @@ SUITE_OF = [
     (r"npm run test:browser|tools/browser-selftest\.mjs", "browser-selftest"),
     (r"npm run test:mcp", "mcp-selftest"),
     (r"npm run test:keywords|tools/keywords-selftest\.mjs", "keywords-selftest"),
+    (r"npm run test:agent|tools/agent-selftest\.mjs", "agent"),
 ]
 
 
@@ -187,17 +191,24 @@ for m in re.finditer(r"三套合计\s*[:：]?\s*(\d+)\s*条\s*(?:\*\*)?\s*（([\
 # 4.7 test:all 的「（A + B + C + D + E = N）」
 # 🔴 2026-11-08 起 test:all 真的跑满五套（原来漏了 mcp / keywords 共 384 条），
 #    所以这里对的是 FIVE，不是 THREE。判据跟着事实走 —— 否则文档写对了反而报红。
+# 🔴 2026-12-06 加第六套 agent：加数个数决定该对 FIVE 还是 SIX，
+#    这样"五套"的历史表述和"六套"的当前表述都能被正确核验，不需要靠删历史来消红。
 for m in re.finditer(r"test:all[^\n]*?（([\d\s+]+)=\s*(\d+)）", doc):
     if not is_current(m.start()):
         skipped_hist.append((line_no(m.start()), "test:all（变更记录）"))
         continue
     parts = [int(x) for x in re.findall(r"\d+", m.group(1))]
-    ck("第 %d 行 test:all 合计" % line_no(m.start()), FIVE, int(m.group(2)))
+    ck("第 %d 行 test:all 合计" % line_no(m.start()), SIX if len(parts) == 6 else FIVE, int(m.group(2)))
     if len(parts) == 5:
         ck("第 %d 行 test:all 分项" % line_no(m.start()),
            "%d + %d + %d + %d + %d" % (CN["selftest"], CN["verify-server"], CN["browser-selftest"],
                                        CN["mcp-selftest"], CN["keywords-selftest"]),
            "%d + %d + %d + %d + %d" % tuple(parts))
+    elif len(parts) == 6:
+        ck("第 %d 行 test:all 分项" % line_no(m.start()),
+           "%d + %d + %d + %d + %d + %d" % (CN["selftest"], CN["verify-server"], CN["browser-selftest"],
+                                            CN["mcp-selftest"], CN["keywords-selftest"], CN["agent"]),
+           "%d + %d + %d + %d + %d + %d" % tuple(parts))
 
 # 4.12 §1.3 表里「**N 条断言**」单元格（每套一行，各自对自己的基线）
 for m in re.finditer(r"\| `tools/([\w.-]+\.mjs)` \| (?:生成物|\d+ 行)[^\n]*?\*\*(\d+) 条断言", doc):
@@ -205,12 +216,29 @@ for m in re.finditer(r"\| `tools/([\w.-]+\.mjs)` \| (?:生成物|\d+ 行)[^\n]*?
     if key in CN:
         ck("§1.3 %s 条数" % m.group(1), CN[key], int(m.group(2)))
 
-# 4.13 五套合计（如果正文写了）
-for m in re.finditer(r"五套[^\n]{0,24}?(\d+)\s*条", doc):
+# 4.12b §12「源码清单」表里的体量（KB）
+# 🔴 2026-12-07 加：这张表原来是**完全没人管**的。实测已经烂到荒唐 ——
+#    `tools/verify-server.mjs` 写 12.4KB（实际 103.9KB）、`server.mjs` 写 38.5KB（实际 157.1KB）、
+#    `tools/selftest.mjs` 写 189.7KB（实际 390.6KB）。一份「给外部 AI 定位审阅」的清单，
+#    标的体积错了 3~8 倍，等于告诉对方"这文件很小，随便扫一眼就行"，而它其实是重点。
+#    这类数字不会报错、不会有人质疑，只会安静地误导 —— 所以必须进闸门。
+for m in re.finditer(r"^\| \*\*[ABCD]\*\* \| (?:🆕 )?`([^`]+)` \| ([\d.]+)KB \|", doc, re.M):
     if not is_current(m.start()):
-        skipped_hist.append((line_no(m.start()), "五套合计（变更记录）"))
+        skipped_hist.append((line_no(m.start()), "§12 体量（变更记录）"))
         continue
-    ck("第 %d 行 五套合计" % line_no(m.start()), FIVE, int(m.group(1)))
+    fp = ROOT / m.group(1)
+    if not fp.is_file():
+        fails.append("§12 表里列了不存在的文件：%s" % m.group(1))
+        continue
+    ck("§12 %s 体量 KB" % m.group(1), "%.1f" % (fp.stat().st_size / 1024), m.group(2))
+
+# 4.13 五套 / 六套合计（如果正文写了）
+for m in re.finditer(r"(五|六)套[^\n]{0,24}?(\d+)\s*条", doc):
+    if not is_current(m.start()):
+        skipped_hist.append((line_no(m.start()), "%s套合计（变更记录）" % m.group(1)))
+        continue
+    want = SIX if m.group(1) == "六" else FIVE
+    ck("第 %d 行 %s套合计" % (line_no(m.start()), m.group(1)), want, int(m.group(2)))
 
 # 4.9 源码体量：这种"随手写在正文里"的数字最容易烂，且原来完全没人管
 app_p = ROOT / "assets/app.js"

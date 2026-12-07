@@ -1689,6 +1689,28 @@ export function compareCompetitors(input, { top = 30, includeNgrams = true, minC
 }
 
 /**
+ * 「不建议用的词」的理由（单一实现）。
+ *
+ * 🔴 为什么要有这一栏：覆盖度分析原来只说「哪些词我没覆盖」（gaps），
+ *    从不说「哪些词**别用**」。于是用户会把候选词库里**所有**词都往文案里塞 ——
+ *    而后台词额度 250 字节是**硬上限**，塞满之后就没法再优化了。
+ *    工具必须把「不值得占位的词」也标出来，否则"省额度"这件事只能靠用户自己猜。
+ *
+ * 🔴 理由文案直接复用现有 `action` 的口径（不另造一套说法）：
+ *    同一件事有两个说法，用户会以为这是两件事。
+ *
+ * @param {{score?:number, hit?:object, priority?:number, action?:string}} row
+ * @returns {string}
+ */
+export function notRecommendedReason(row) {
+  const hit = row?.hit || {};
+  const visible = Boolean(hit.title || hit.bullets || hit.description);
+  if (Number(row?.score) === 0) return "候选中未使用，优先级最低";
+  if (!visible) return "只在后台词里，权重最低";
+  return "已在可见文案出现，重复埋词不增加索引权重";
+}
+
+/**
  * 关键词覆盖度分析：我的 listing 覆盖了哪些词、漏了哪些、哪些只在后台。
  *
  * @param {object} listing  { title, bullets, searchTerms, description }
@@ -1700,14 +1722,19 @@ export function compareCompetitors(input, { top = 30, includeNgrams = true, minC
  *   - targetsFrom    可选："user" | "vault"，声明候选词来源（触发词库闭环扩展）
  *   - targets        可选：[{ term, from, rootCount, groups }]，结构化词库目标词
  *
- * @returns {{rows, total, covered, coveragePct, gaps, weak, unused, note, source}}
+ * @returns {{rows, total, covered, coveragePct, gaps, weak, unused, notRecommended, note, source}}
  *   传入 targetsFrom / targets 时**额外**返回：
  *   { gapsDetail:[{term,from,rootCount,groups,missingIn}], coverageUser, coverageVault, vault:{ok,reason} }。
  *
  * 🔴 诚实边界：这是**文本覆盖**判定，只回答"这个词有没有出现在我的文案里"。
  *    它**不是**搜索排名、不是搜索量、不代表排名会上升。
- * 🔴 向后兼容：不传 targetsFrom / targets 时，返回对象与改动前**逐字段深相等**；
- *    gaps 始终是字符串数组，不因词库扩展而变形。
+ * 🔴 向后兼容：不传 targetsFrom / targets 时，返回对象的**原有 13 个字段逐字段深相等**
+ *    （第 14 个字段 `notRecommended` 是本批**新增**的并列字段，见下）；gaps 始终是字符串数组。
+ *
+ * 🔴 `unused` 与 `notRecommended` 的分工（两者并存，不是替换）：
+ *    `unused` = "候选词里我一个字都没提"（**字符串数组**，前端与 MCP 依赖它，形状不许变）；
+ *    `notRecommended` = "这个词**不值得**往文案里放"，带权重与理由（**对象数组**）。
+ *    真缺口（竞品在打、我完全没有）**不在** notRecommended 里 —— 那些是要**用**的。
  */
 export function analyzeCoverage(listing = {}, opts = {}) {
   const { title = "", bullets = [], searchTerms = "", description = "" } = listing;
@@ -1808,10 +1835,20 @@ export function analyzeCoverage(listing = {}, opts = {}) {
     weak: sorted.filter((r) => r.priority === 2).map((r) => r.term),
     /** 候选词里我完全没用到的 */
     unused: sorted.filter((r) => r.priority === 3 && r.score === 0).map((r) => r.term),
+    /** 🔴 C5 路径②：候选词里**不建议用**的那些（带权重与理由）。
+     *  · `unused` 回答"我没提这个词"，这里回答"这个词**不值得**往文案里放"。
+     *  · 真缺口（竞品已打、我完全没有）**排除在外** —— 那些是要**用**的，
+     *    把它们列进"不建议用"会直接误导（用户会照着不埋真正的核心词）。
+     *  · `weight` 用该词命中字段的 FIELD_WEIGHT 求和（就是现成的 score）——
+     *    **不新造权重表**：另造一张表就会出现两个口径的数字，用户对不上账。
+     *  · `reason` 复用现有 action 的口径，见 notRecommendedReason。 */
+    notRecommended: sorted
+      .filter((r) => r.priority !== 1)
+      .map((r) => ({ term: r.term, weight: r.score, reason: notRecommendedReason(r) })),
     competitorProvided: Boolean(mined),
     competitorNames: compList.map((c) => c.name),
     minedCount: minedTerms.length,
-    note: "这是**文本覆盖**判定 —— 只回答「这个词有没有出现在我的文案里」。它不是搜索排名、不是搜索量，覆盖上去也不代表排名会上升；它只用来避免「竞品在打的核心词我一个字都没提」这类低级漏失。⚠️ 从竞品语料挖出的短语里混有 n-gram 噪声（例如「dogs reduces」这种跨词片段），所以它们单列在 minedGaps，只当线索看。",
+    note: "这是**文本覆盖**判定 —— 只回答「这个词有没有出现在我的文案里」。它不是搜索排名、不是搜索量，覆盖上去也不代表排名会上升；它只用来避免「竞品在打的核心词我一个字都没提」这类低级漏失。⚠️ 从竞品语料挖出的短语里混有 n-gram 噪声（例如「dogs reduces」这种跨词片段），所以它们单列在 minedGaps，只当线索看。不建议使用的词也列出来，并带权重与理由。",
     source: `字段权重 ${FIELD_WEIGHT.title}/${FIELD_WEIGHT.bullets}/${FIELD_WEIGHT.description}/${FIELD_WEIGHT.searchTerms}（标题/五点/描述/后台词）是**行业通行做法**，不是亚马逊官方明文。`,
   };
 

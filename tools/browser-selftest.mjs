@@ -47,10 +47,28 @@ const BROWSERS = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 ];
 
+// 自检里关掉 429 退避重试（不影响被测行为，只是别让等待拖长）
+process.env.UPSTREAM_RETRY = "0";
 let pass = 0, fail = 0;
 const ck = (name, cond, extra = "") => {
   if (cond) { pass++; console.log(`  ✓ ${name}`); }
   else { fail++; console.log(`  ✗ ${name}${extra ? "  " + extra : ""}`); }
+};
+/**
+ * 🔴 联网断言单独计一本账。
+ *
+ * 为什么要分开：这一节要真去抓亚马逊，成功时能验 16 件事，失败时只能验 2 件 ——
+ * 于是**总条数随网络环境浮动**（历史上 219~234 之间跳），"全绿"到底覆盖了什么说不清，
+ * 断言基线（expected-counts.json）也没法固定。
+ *
+ * 现在：成功率相关的那 14 条进 `netPass/netFail`，**不进总数、不影响退出码**，
+ * 但会单独打印 —— 既不让外部世界的抖动冒充"我们的代码坏了"，
+ * 也不把它们静默藏起来（藏起来就是另一种"全绿"的谎）。
+ */
+let netPass = 0, netFail = 0;
+const ckNet = (name, cond, extra = "") => {
+  if (cond) { netPass++; console.log(`  ✓ ${name}`); }
+  else { netFail++; console.log(`  ✗ ${name}${extra ? "  " + extra : ""}`); }
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -135,7 +153,9 @@ const srv = spawn(process.execPath, [path.join(HERE, "server.mjs")], {
   env: { ...process.env, PORT: String(PORT), HOST: "127.0.0.1", LISTING_DATA: TMP_DATA,
     // 词库目录也重定向到临时目录（那里没有 latest.json）—— 目的是让"没有词库"这一态
     // 成为**确定性**输入，而不是"取决于本机有没有跑过采集器"。
-    LISTING_KEYWORDS: path.join(TMP_DATA, "keywords") },
+    LISTING_KEYWORDS: path.join(TMP_DATA, "keywords"),
+    // Agent 面板测的是「轨迹能不能画出来」，不是模型快慢。关掉真 LLM 走规则兜底。
+    LISTING_NO_LLM: "1" },
   stdio: "ignore",
 });
 const health = await jget(`http://127.0.0.1:${PORT}/api/health`, 20);
@@ -146,11 +166,23 @@ if (!health) {
 }
 console.log(`本地服务：http://127.0.0.1:${PORT}/`);
 
-fs.rmSync(PROFILE, { recursive: true, force: true });
+// 🔴 每次都用**全新** profile，不复用固定目录。两个真实教训：
+//    ① 复用目录时 IndexedDB 里的旧草稿会被页面恢复，于是「初始计数应为 0」变成 17，
+//       断言红得莫名其妙 —— 状态泄漏，不是代码坏了；
+//    ② 上次被强杀时 crashpad 还攥着文件，rmSync 抛 EBUSY 会把整套自检带崩
+//       （现象是一行断言都没跑就退出）。
+//    做法：先尽力清掉历史遗留，再用带 pid 的目录，跑完尽力删。清不掉也照跑。
+for (const d of (() => { try { return fs.readdirSync(os.tmpdir()); } catch { return []; } })()) {
+  if (d.startsWith("clx-browser-selftest-profile")) {
+    try { fs.rmSync(path.join(os.tmpdir(), d), { recursive: true, force: true }); } catch { /* 被占用就留着 */ }
+  }
+}
+const profileDir = `${PROFILE}-${process.pid}`;
+try { fs.mkdirSync(profileDir, { recursive: true }); } catch { /* ignore */ }
 const br = spawn(browserPath, [
   "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
   "--disable-extensions", "--disable-background-networking", "--mute-audio",
-  `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${PROFILE}`,
+  `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${profileDir}`,
   "--window-size=1280,900",
   "about:blank",
 ], { stdio: "ignore" });
@@ -169,6 +201,12 @@ try {
   await cdp.send("Runtime.enable");
   await cdp.send("Log.enable");
   await cdp.send("Page.enable");
+  // 🔴 固定视口尺寸。headless 的实际 innerHeight 会受本机缩放/窗口策略影响（实测只有 320px），
+  //    而"弹层不出视口""弹层紧贴按钮"这类断言必须有确定的画布 —— 否则同一份代码
+  //    在不同机器上时红时绿，红色就失去信息量。
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1280, height: 900, deviceScaleFactor: 1, mobile: false,
+  });
 
   const exceptions = () => cdp.events
     .filter((e) => e.method === "Runtime.exceptionThrown")
@@ -206,7 +244,7 @@ try {
   console.log("\n1. 主页面（http://）");
   await goto(`http://127.0.0.1:${PORT}/`);
   const booted = await cdp.eval("document.querySelectorAll('#nav button').length");
-  ck("导航按钮渲染出来了（说明模块加载成功）", booted >= 7, `实际 ${booted} 个`);
+  ck("导航按钮渲染出来了（说明模块加载成功）", booted === 5, `实际 ${booted} 个`);
   const status = await cdp.eval("document.getElementById('status').innerText");
   ck("侧栏状态显示「本地服务在线」", /在线/.test(String(status)), JSON.stringify(status));
   ck("欢迎消息渲染到了聊天区", /跨境/.test(String(await cdp.eval("document.getElementById('chatInner').innerText"))));
@@ -216,7 +254,7 @@ try {
 
   /* ── 2. 逐个视图点一遍（防"切过去是空白"）────────────────── */
   console.log("\n2. 每个视图都点一遍");
-  const VIEWS = ["chat", "templates", "library", "capture", "listing", "words", "vault", "settings"];
+  const VIEWS = ["chat", "listing", "words", "assets", "settings"];
   for (const v of VIEWS) {
     await cdp.eval(`[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='${v}').click()`);
     await wait(400);
@@ -224,6 +262,61 @@ try {
     ck(`切到「${v}」：可见且有内容`, info && info.on && info.len > 30, JSON.stringify(info));
   }
   ck("点完一圈没有未捕获异常", exceptions().length === 0, exceptions().join(" | "));
+
+  /* ── 2a. 合并后的子入口：模板面板 / 产出 tab / 旧深链 ─────────────
+   * 合并最容易出的错不是"多画一个页面"，而是"东西在里面但打不开"。
+   * 这三条分别盯：面板能开合、tab 互斥、旧链接还能落到正确位置。
+   */
+  console.log("\n2a. 合并后的子入口（模板面板 / 产出 tab / 旧深链）");
+  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='chat').click()");
+  await wait(250);
+  const tplPanel = await cdp.eval(`(()=>{
+    const inChat = !!document.querySelector('.view[data-view="chat"] #tplSide');
+    const side = document.getElementById('tplSide');
+    const before = side.hidden;
+    document.getElementById('tplSideBtn').click();
+    const afterToggle = side.hidden;
+    document.getElementById('tplSideBtn').click();
+    return { inChat, before, afterToggle, back: side.hidden, cards: document.querySelectorAll('#tplGrid .tplcard, #tplGrid [data-tpl]').length };
+  })()`);
+  ck("模板面板在创作台内，且能开合（不是独立页）",
+    tplPanel.inChat && tplPanel.afterToggle !== tplPanel.before && tplPanel.back === tplPanel.before,
+    JSON.stringify(tplPanel));
+
+  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='assets').click()");
+  await wait(250);
+  const tabSwitch = await cdp.eval(`(()=>{
+    const click=(t)=>document.querySelector('#assetsTabs [data-atab='+t+']').click();
+    click('records');
+    const r = { recOn: !document.querySelector('[data-apane=records]').hidden, imgOff: document.querySelector('[data-apane=images]').hidden };
+    click('images');
+    r.imgOn = !document.querySelector('[data-apane=images]').hidden;
+    r.recOff = document.querySelector('[data-apane=records]').hidden;
+    return r;
+  })()`);
+  ck("产出页两个 tab 互斥切换（图片 / 记录各看各的）",
+    tabSwitch.recOn && tabSwitch.imgOff && tabSwitch.imgOn && tabSwitch.recOff, JSON.stringify(tabSwitch));
+
+  await cdp.eval("location.hash='templates'");
+  await wait(400);
+  const legacyTpl = await cdp.eval(`({ view: document.querySelector('.view.on')?.dataset.view, open: !document.getElementById('tplSide').hidden })`);
+  await cdp.eval("location.hash='vault'");
+  await wait(400);
+  const legacyVault = await cdp.eval(`({ view: document.querySelector('.view.on')?.dataset.view, rec: !document.querySelector('[data-apane=records]').hidden })`);
+  ck("旧深链仍可用：#templates→创作台+#vault→产出记录",
+    legacyTpl.view === "chat" && legacyTpl.open === true && legacyVault.view === "assets" && legacyVault.rec === true,
+    JSON.stringify({ legacyTpl, legacyVault }));
+
+  await cdp.eval("location.hash='capture'");
+  await wait(400);
+  const legacyCap = await cdp.eval(`({
+    view: document.querySelector('.view.on')?.dataset.view,
+    mode: document.querySelector('.pane-wide[data-workmode]')?.dataset.workmode,
+    srcOpen: document.getElementById('srcDrawer').open
+  })`);
+  ck("旧深链 #capture → Listing 素材模式且抽屉展开",
+    legacyCap.view === "listing" && legacyCap.mode === "src" && legacyCap.srcOpen === true,
+    JSON.stringify(legacyCap));
 
   /* ── 2b. 本周词库：冷态也必须说清"为什么没有" ────────────────
    * 本节把 LISTING_KEYWORDS 指到空目录（见起服务处），所以这里**必然**是冷分支。
@@ -280,20 +373,20 @@ try {
 
   /* ── 3. 本轮新增功能真的渲染出东西 ────────────────────────── */
   console.log("\n3. 本轮新增功能的界面");
-  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='library').click()");
+  await cdp.eval("(()=>{const c=(v)=>[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view===v).click();c('assets');document.querySelector('#assetsTabs [data-atab=images]').click();})()");
   await wait(1200);
   const libMeta = await cdp.eval("document.getElementById('libMeta').innerText");
   ck("图片库读到了服务端清单（空库也要有明确的「共 0 张」）", /共\s*\d+\s*张/.test(String(libMeta)), JSON.stringify(libMeta));
   ck("图片库空态有指引文案", /还没有图片/.test(String(await cdp.eval("document.getElementById('libGrid').innerText"))));
 
-  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='vault').click()");
+  await cdp.eval("(()=>{const c=(v)=>[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view===v).click();c('assets');document.querySelector('#assetsTabs [data-atab=records]').click();})()");
   await wait(600);
   const vault = await cdp.eval("document.getElementById('vaultStat').innerText");
   ck("本地产物页给出了 IndexedDB 状态（可用/不可用都要讲清）", /本地共|IndexedDB/.test(String(vault)), JSON.stringify(vault).slice(0, 120));
 
   /* ── 3b. 模板自动匹配：默认机制，得在界面上真的看得见、真的会跑 ── */
   console.log("\n3b. 模板自动匹配（默认机制）");
-  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='templates').click()");
+  await cdp.eval("(()=>{const c=(v)=>[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view===v).click();c('chat');const s=document.getElementById('tplSide');if(s&&s.hidden)document.getElementById('tplSideBtn').click();})()");
   await wait(500);
   ck("自动匹配预览有初始引导文案", /输入一句话/.test(String(await cdp.eval("document.getElementById('autoMatchOut').innerText"))));
 
@@ -331,8 +424,41 @@ try {
   await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='listing').click()");
   await wait(500);
 
-  // 规则表在页面底部的抽屉里（默认收起）—— 先用用户的方式打开它。
+  // 三工作模式互斥显示：这是视图内子状态，不能靠"藏起来但还能点到"糊弄。
+  const modes = await cdp.eval(`(() => {
+    const pane = document.querySelector('.pane-wide[data-workmode]');
+    const bar = document.getElementById('listingModes');
+    const click = (m) => [...bar.querySelectorAll('button')].find(b => b.dataset.mode === m).click();
+    // 用 getClientRects() 判"真的渲染出来"：祖先 display:none 时子元素的 computed display 仍是 block，
+    // 只看 computed style 会把隐藏抽屉误判为可见。
+    const vis = (id) => { const e = document.getElementById(id); return !!e && e.getClientRects().length > 0; };
+    const snap = () => ({
+      mode: pane.dataset.workmode, on: bar.querySelector('button.on')?.dataset.mode,
+      src: vis('srcDrawer'), edit: vis('cardEdit'), score: vis('scoreCard'),
+      cp: vis('drawerCp'), rules: vis('drawerRef'),
+    });
+    const out = [snap()];
+    click('edit'); out.push(snap());
+    click('tools'); out.push(snap());
+    click('src'); out.push(snap());
+    return out;
+  })()`);
+  ck("Listing 默认素材模式：素材与竞品词可见，编辑卡与体检卡隐藏",
+    modes[0].mode === "src" && modes[0].on === "src" && modes[0].src && modes[0].cp && !modes[0].edit && !modes[0].score,
+    JSON.stringify(modes[0]));
+  ck("切文案模式：编辑区出现，素材抽屉、竞品词抽屉退场（体检卡等跑完质检再出现）",
+    modes[1].mode === "edit" && modes[1].on === "edit" && modes[1].edit && !modes[1].src && !modes[1].cp && !modes[1].rules,
+    JSON.stringify(modes[1]));
+  ck("切进阶模式：规则抽屉可见，素材与编辑整区退场",
+    modes[2].mode === "tools" && modes[2].on === "tools" && modes[2].rules && !modes[2].src && !modes[2].edit && !modes[2].cp,
+    JSON.stringify(modes[2]));
+  ck("切回素材模式可复原，tab 高亮与显示区同步",
+    modes[3].mode === "src" && modes[3].on === "src" && modes[3].src && modes[3].cp && !modes[3].edit,
+    JSON.stringify(modes[3]));
+
+  // 规则表在「进阶与规则」模式的抽屉里（默认收起）—— 先切模式，再用用户的方式展开。
   // 这里也顺带锁住一件事：抽屉必须真的能展开，否则下面拿到的是空字符串。
+  await cdp.eval(`[...document.querySelectorAll('#listingModes button')].find(b=>b.dataset.mode==='tools').click()`);
   const refOpen = await cdp.eval(`(()=>{const d=document.getElementById('drawerRef'); if(!d) return false; d.open=true; return true})()`);
   ck("规则表抽屉能展开（默认收起，但不是不可达）", refOpen === true);
 
@@ -343,9 +469,19 @@ try {
   ck("限值表点明了「标题超限 → Item Highlights 提交不上去」这条因果",
     /提交不上去/.test(limText), limText.replace(/\s+/g, " ").slice(0, 300));
 
+  // 文案在这一节的真实路径是「切到文案编辑 → 填字段 → 跑质检」，不能在隐藏区里假跑。
+  await cdp.eval(`[...document.querySelectorAll('#listingModes button')].find(b=>b.dataset.mode==='edit').click()`);
   ck("Item Highlights 输入框存在", await cdp.eval("!!document.getElementById('lHighlights')"));
-  ck("初始计数显示 0 / 75", /0\s*\/\s*75/.test(String(await cdp.eval("document.getElementById('lTitleCount').innerText"))),
-    String(await cdp.eval("document.getElementById('lTitleCount').innerText")));
+  // 🔴 先清空标题与 Highlights 再断言基线。这两格在上一节（CSV 导出）被填过值，
+  //    直接断言"0 / 75"等于在断言"上一节没动过它" —— 执行顺序一变就红，且红得毫无信息量。
+  const zero = await cdp.eval(`(() => {
+    const set = (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); };
+    set("lTitle", ""); set("lHighlights", "");
+    return { t: document.getElementById("lTitleCount").innerText,
+             b: document.getElementById("lBudgetCount").innerText };
+  })()`);
+  ck("清空标题 → 计数归零（0 / 75）", /0\s*\/\s*75/.test(String(zero.t)), String(zero.t));
+  ck("清空后两段合计也归零（不残留上一节的值）", /合计\s*0/.test(String(zero.b)), String(zero.b));
 
   // 真敲 80 个字符进去，看三件事同时发生：计数变红、总额度联动、亮点格报警
   const over = await cdp.eval(`(() => {
@@ -383,6 +519,8 @@ try {
     document.getElementById("btnLint").click();
     return document.getElementById("lintOut").innerText;
   })()`);
+  ck("跑完质检后体检卡在文案模式里真的可见",
+    await cdp.eval(`(()=>{const e=document.getElementById('scoreCard');return !!e&&!e.hidden&&e.getClientRects().length>0})()`));
   ck("点「跑质检」→ P1（标题超限）当场命中", /P1\b/.test(String(lint)) && /上限 75/.test(String(lint)), String(lint).replace(/\s+/g, " ").slice(0, 200));
   ck("点「跑质检」→ P13（亮点超限）当场命中", /P13\b/.test(String(lint)) && /上限 125/.test(String(lint)), String(lint).replace(/\s+/g, " ").slice(0, 200));
   ck("质检面板把新 scope 的中文名渲染出来了",
@@ -467,7 +605,7 @@ try {
   await wait(300);
 
   const navCount = await cdp.eval("document.querySelectorAll('#nav button').length");
-  ck("第 ⑦ 卡加在视图内、没有为它新增导航视图（现为 8 个：7 个原有 + 本周词库）", navCount === 8, `实际 ${navCount} 个`);
+  ck("第 ⑦ 卡加在视图内、没有为它新增导航视图（现为 5 个一级入口）", navCount === 5, `实际 ${navCount} 个`);
 
   // 站点/类目/类型三个下拉都是**本地**填的（走 /api/competitor/categories），不依赖外网
   // ⑦ 现在收在页脚抽屉里：先展开（用户点一下就是这么做的），否则 innerText 全是空串。
@@ -570,15 +708,15 @@ try {
   const got = /抓到 (\d+) 条/.exec(String(cpFetch.status));
   if (got) {
     const n = Number(got[1]);
-    ck("抓取成功：状态说的条数与表格实际行数一致（文案不许比数据多）",
+    ckNet("抓取成功：状态说的条数与表格实际行数一致（文案不许比数据多）",
       n === cpFetch.rows && n > 0, `状态=${n} 表格=${cpFetch.rows}`);
-    ck("抓取成功：表头带榜单名次/评论数/价格（是真实抓下来的字段，不是占位）",
+    ckNet("抓取成功：表头带榜单名次/评论数/价格（是真实抓下来的字段，不是占位）",
       await cdp.eval(`(()=>{const t=document.getElementById("cpItems").innerText;return /评论数/.test(t)&&/价格/.test(t)&&/星级/.test(t)})()`));
-    ck("抓取成功：状态标明这一屏是实时还是缓存（不许含糊）",
+    ckNet("抓取成功：状态标明这一屏是实时还是缓存（不许含糊）",
       /实时|缓存/.test(String(cpFetch.status)), String(cpFetch.status).slice(0, 120));
     // 🔴 本机 IP 在中国，不显式带 i18n cookie 时亚马逊会返回 CNY 价 —— 这条锁死那个修复
     const prices = await cdp.eval(`[...document.querySelectorAll("#cpItems tbody tr")].map(r=>r.children[4].innerText)`);
-    ck("价格是美元（不带 i18n cookie 会整列变成 CNY，那是本机 IP 导致的假数据）",
+    ckNet("价格是美元（不带 i18n cookie 会整列变成 CNY，那是本机 IP 导致的假数据）",
       // 不能要求每一行都以 $ 开头：无价商品 / 广告位在结果页里就是「—」，属正常显示。
       // 真正的判据是：① 至少出现一个美元价；② 整列不出现 ¥ / ￥ / CNY。
       prices.length > 0
@@ -595,21 +733,21 @@ try {
                shown: document.getElementById("cpKwWrap").style.display !== "none",
                covs: [...document.querySelectorAll("#cpKwOut tbody tr")].slice(0, 40).map((r) => r.children[3].innerText) };
     })()`);
-    ck("点「算关键词权重」→ 表渲染出来且列名齐全",
+    ckNet("点「算关键词权重」→ 表渲染出来且列名齐全",
       /权重/.test(kw.t) && /用法建议/.test(kw.t) && /平均位置/.test(kw.t) && kw.rows > 0 && kw.shown,
       JSON.stringify({ rows: kw.rows, shown: kw.shown }).slice(0, 120));
-    ck("权重表只保留出现 ≥2 条的词（出现 1 次是噪声，进了表就是没按规则过滤）",
+    ckNet("权重表只保留出现 ≥2 条的词（出现 1 次是噪声，进了表就是没按规则过滤）",
       kw.covs.length > 0 && kw.covs.every((c) => Number(String(c).split("/")[0]) >= 2),
       JSON.stringify(kw.covs.slice(0, 8)));
-    ck("权重分落在 1–10 且保留一位小数（界面上不许出现 0 分或 11 分）",
+    ckNet("权重分落在 1–10 且保留一位小数（界面上不许出现 0 分或 11 分）",
       await cdp.eval(`[...document.querySelectorAll("#cpKwOut tbody tr")].every(r=>{const w=parseFloat(r.children[5].innerText);return w>=1&&w<=10})`),
       await cdp.eval(`[...document.querySelectorAll("#cpKwOut tbody tr")].slice(0,8).map(r=>r.children[5].innerText).join(",")`));
     // 状态里报的条数必须与"真实算出来的条数"一致 —— 表格为了可读截断到 40 行，
     // 所以对不上 40 的时候要看是不是"被截断了"，不是"数错了"。
     const kwStat = /关键词 (\d+) 条 · 空白机会 (\d+) 条/.exec(String(await cdp.eval("document.getElementById('cpStatus').innerText")));
-    ck("「算关键词权重」后状态如实报出关键词条数与空白机会条数",
+    ckNet("「算关键词权重」后状态如实报出关键词条数与空白机会条数",
       Boolean(kwStat), String(await cdp.eval("document.getElementById('cpStatus').innerText")).slice(0, 140));
-    ck("状态条数与表格行数吻合（>40 视为表格截断，不算不一致）",
+    ckNet("状态条数与表格行数吻合（>40 视为表格截断，不算不一致）",
       kwStat && (Number(kwStat[1]) === kw.rows || (Number(kwStat[1]) > 40 && kw.rows === 40)),
       `状态=${kwStat && kwStat[1]} 表格=${kw.rows}`);
 
@@ -623,32 +761,32 @@ try {
       const head = document.getElementById("cpPromptOut").innerText.split("\\n")[0];
       return { hasPre: !!pre, head, body: pre ? pre.innerText : "" };
     })()`);
-    ck("有真实竞品数据后点「生成提示词」→ 真的产出提示词（不再报错）", gen.hasPre, String(gen.head).slice(0, 160));
-    ck("回执里摊开了条数/权重词数/标题上限这几个数",
+    ckNet("有真实竞品数据后点「生成提示词」→ 真的产出提示词（不再报错）", gen.hasPre, String(gen.head).slice(0, 160));
+    ckNet("回执里摊开了条数/权重词数/标题上限这几个数",
       /竞品 \d+ 条/.test(String(gen.head)) && /权重词 \d+ 个/.test(String(gen.head)) && /标题上限 75/.test(String(gen.head)),
       String(gen.head).slice(0, 200));
-    ck("提示词带着工具算好的权重表，并明确要求模型「直接采用、不要自己重算」",
+    ckNet("提示词带着工具算好的权重表，并明确要求模型「直接采用、不要自己重算」",
       /直接采用这个结论，不要自己重算/.test(gen.body), gen.body.slice(0, 200));
-    ck("提示词里的标题上限跟当前口径一致（非 media = 75 / 亮点 125 / 合计 200）",
+    ckNet("提示词里的标题上限跟当前口径一致（非 media = 75 / 亮点 125 / 合计 200）",
       /严格 ≤75 字符/.test(gen.body) && /严格 ≤125 字符/.test(gen.body) && /合计不超过 200 字符/.test(gen.body),
       gen.body.replace(/\s+/g, " ").slice(0, 200));
     const topN = /Top (\d+) 的标题/.exec(gen.body);
-    ck("提示词里嵌的竞品样本条数与抓到的条数一致（不是空样本区）",
+    ckNet("提示词里嵌的竞品样本条数与抓到的条数一致（不是空样本区）",
       topN && Number(topN[1]) === n, `提示词=${topN && topN[1]} 抓到=${n}`);
 
     // 送进上方语料框 → 与既有「多竞品共识」链打通
     await cdp.eval("document.getElementById('btnCpToCorpus').click()");
     await wait(300);
     const corpus = String(await cdp.eval("document.getElementById('lCorpus').value"));
-    ck("点「把标题送进竞品语料」→ 真写进上方语料框（--- 分隔，条数对得上）",
+    ckNet("点「把标题送进竞品语料」→ 真写进上方语料框（--- 分隔，条数对得上）",
       corpus.split("---").length === n, `语料 ${corpus.split("---").length} 段 vs 抓到 ${n} 条`);
-    ck("送完语料后照实回报（用户知道下一步该点哪儿）",
+    ckNet("送完语料后照实回报（用户知道下一步该点哪儿）",
       /竞品语料/.test(String(await cdp.eval("document.getElementById('cpStatus').innerText"))),
       String(await cdp.eval("document.getElementById('cpStatus').innerText")).slice(0, 140));
   } else {
-    ck("抓取失败时界面**如实报错**，不是静默无响应",
+    ckNet("抓取失败时界面**如实报错**，不是静默无响应",
       /抓取失败/.test(String(cpFetch.status)), String(cpFetch.status).slice(0, 200));
-    ck("抓取失败时表格里没有伪造数据（只留「还没抓取」提示，不摆假行）",
+    ckNet("抓取失败时表格里没有伪造数据（只留「还没抓取」提示，不摆假行）",
       cpFetch.rows === 0 && cpFetch.emptyNote, JSON.stringify(cpFetch).slice(0, 200));
     console.log("  ℹ️ 本次抓取未成功（外网或亚马逊侧原因）—— 已按「如实报错」验收，未计为失败。");
   }
@@ -656,7 +794,7 @@ try {
 
   // 采集页：喂一个搜索结果页载荷，验证"整页 → 多竞品对比"这条闭环真的通
   console.log("\n4. 采集 → 多竞品对比闭环（真点按钮）");
-  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='capture').click()");
+  await cdp.eval("(()=>{const c=(v)=>[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view===v).click();c('listing');const d=document.getElementById('srcDrawer');if(d)d.open=true;})()");
   await wait(300);
   await cdp.eval(`(()=>{
     const payload = { kind:"search", url:"https://www.amazon.de/s?k=kissen", site:"amazon.de", keyword:"kissen",
@@ -829,7 +967,7 @@ try {
   })()`);
   ck("点按钮能弹出下拉", popPos.open === true);
   ck("🔴 弹层挂在 body 上（不被任何祖先 overflow 裁切）", popPos.onBody === true);
-  ck("🔴 弹层紧贴触发按钮（横向 ≤2px、纵向 ≤8px，不飞走）",
+    ck("🔴 弹层紧贴触发按钮（横向 ≤2px、纵向 ≤8px，不飞走）",
     Math.abs(popPos.dx) <= 2 && (Math.abs(popPos.gapBelow) <= 8 || Math.abs(popPos.gapAbove) <= 8),
     `dx=${popPos.dx} 下=${popPos.gapBelow} 上=${popPos.gapAbove}`);
   ck("🔴 弹层完全落在视口内", popPos.inView === true);
@@ -862,6 +1000,58 @@ try {
                    s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   ck("这一步没有未捕获异常", exceptions().length === 0, exceptions().join(" | "));
 
+  /* ── 4c. Agent 轨迹面板（挂在设置页，不新增视图）──────────────
+   * 这块测的不是"Agent 聪不聪明"（那是 agent-selftest / 评测的事），
+   * 而是"界面能不能把一次运行如实画出来"：有没有步骤行、失败会不会显示成成功、
+   * 跑完之后按钮会不会解锁（不解锁 = 用户只能刷新页面）。
+   */
+  console.log("\n4c. Agent 轨迹面板（设置页内，不新增视图）");
+  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='settings').click()");
+  await wait(300);
+  const agUi = await cdp.eval(`({ card: !!document.getElementById('agentCard'),
+                                   run: !!document.getElementById('btnAgentRun'),
+                                   stop: !!document.getElementById('btnAgentStop'),
+                                   goal: !!document.getElementById('agentGoal'),
+                                   steps: !!document.getElementById('agentSteps'),
+                                   nav: document.querySelectorAll('#nav button').length })`);
+  ck("设置页有 Agent 卡（不是新视图）", agUi.card && agUi.nav === 5, JSON.stringify(agUi));
+  ck("运行 / 停止 / 输入框 / 轨迹容器都在", agUi.run && agUi.stop && agUi.goal && agUi.steps, JSON.stringify(agUi));
+
+  const agRun = await cdp.eval(`(async () => {
+    const g = document.getElementById('agentGoal');
+    g.value = '帮我质检这条 listing';
+    document.getElementById('btnAgentRun').click();
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      const st = document.getElementById('agentStatus').innerText;
+      if (/完成|未通过|失败/.test(st)) break;
+    }
+    // 「最近运行」是 finally 里异步拉的，给它一点时间；没等到就是真没画出来。
+    for (let i = 0; i < 20; i++) {
+      if (document.querySelectorAll('#agentHistory .agenthist-row').length > 0) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return {
+      status: document.getElementById('agentStatus').innerText,
+      rows: document.querySelectorAll('#agentSteps .agentstep').length,
+      okRows: document.querySelectorAll('#agentSteps .agentstep.ok').length,
+      hist: document.querySelectorAll('#agentHistory .agenthist-row').length,
+      histText: document.getElementById('agentHistory').innerText.slice(0, 200),
+      runDisabled: document.getElementById('btnAgentRun').disabled,
+      stopDisabled: document.getElementById('btnAgentStop').disabled,
+      text: document.getElementById('agentSteps').innerText.slice(0, 300),
+    };
+  })()`);
+  ck("点「运行」真的跑起来并画出了步骤行", agRun.rows >= 2, JSON.stringify(agRun).slice(0, 220));
+  ck("成功的步骤标成 ok（不是全灰）", agRun.okRows >= 1, String(agRun.okRows));
+  ck("结论行说清成败", /完成|未通过/.test(String(agRun.status)), String(agRun.status));
+  ck("跑完按钮解锁（用户能再跑一次）", agRun.runDisabled === false && agRun.stopDisabled === true, JSON.stringify({ r: agRun.runDisabled, s: agRun.stopDisabled }));
+  ck("轨迹里能看到工具名（不是只有'完成'两个字）", /lint_listing|precheck_upload/.test(String(agRun.text)), String(agRun.text).slice(0, 160));
+  // 「最近运行」不是装饰：跑完必须真出现一条记录，且状态是这一轮的结果。
+  ck("跑完「最近运行」出现记录（不是空壳）", agRun.hist >= 1, JSON.stringify(agRun).slice(0, 220));
+  ck("最近运行写的是状态（通过 / 未通过），不是空白", /通过/.test(String(agRun.histText)), String(agRun.histText).slice(0, 160));
+  ck("这一段没有未捕获异常", exceptions().length === 0, exceptions().join(" | "));
+
   /* ── 5. 浏览器侧自检页（IndexedDB 真往返只有这里能测）────── */
   console.log("\n5. 浏览器侧自检页（本地产物 + 解析 + 书签脚本）");
   await goto(`http://127.0.0.1:${PORT}/assets/selftest-browser.html`);
@@ -880,6 +1070,111 @@ try {
 
   const summary = /共 (\d+) 条：通过 (\d+)，失败 (\d+)/.exec(smoke);
   if (summary) ck("浏览器侧自检失败 0 条", Number(summary[3]) === 0, summary[0]);
+
+  /* ── 5b. 参考图链路的前端契约（C6 成本三态 / C7 降级气泡，DOM 级）──
+   * 🔴 为什么非要真起浏览器：成本三态与降级气泡是**渲染层**的事实。
+   *    grep 源码只能证明"代码里写了那行"，证明不了"页面上真的长这样"。
+   *    所以这里把 usage / degraded 事件真送进 dispatch，再去 DOM 里读结果。
+   *    （app.js 里为此挂了 window.__wbDispatch —— 一个纯函数引用，无副作用。）
+   */
+  console.log("\n5b. 参考图链路的前端契约（C6 成本三态 / C7 降级气泡，DOM 级）");
+  await goto(`http://127.0.0.1:${PORT}/`);
+  for (let i = 0; i < 40; i++) { if (await cdp.eval("!!window.__wbDispatch")) break; await wait(250); }
+  ck("5b app.js 暴露了 dispatch 自检钩子（window.__wbDispatch）",
+    (await cdp.eval("!!window.__wbDispatch")) === true);
+
+  const costDom = await cdp.eval(`(()=>{
+    const D = window.__wbDispatch;
+    if (!D) return { missing: true };
+    const lastRow = () => { const rs = document.querySelectorAll('#chatInner .row.a'); return rs[rs.length-1]; };
+    D({ type: "ai_response", content: "### 自检用助手消息" });
+    D({ type: "usage", cost: 0.1234, duration_ms: 1500 });
+    const num = lastRow() ? lastRow().textContent : "";
+    D({ type: "usage", cost: null, duration_ms: 1500, note: "识图由服务端代理" });
+    const nul = lastRow() ? lastRow().textContent : "";
+    D({ type: "usage", duration_ms: 1500 });
+    const und = lastRow() ? lastRow().textContent : "";
+    return { num, nul, und };
+  })()`);
+  ck("5b 成本是数字时页面显示 $0.1234（照实显示，不四舍五入成 0）",
+    /cost=\$0\.1234/.test(String(costDom.num)), JSON.stringify(costDom).slice(0, 220));
+  ck("5b 成本是 null 时页面显示「成本未返回」，不是 $0.0000",
+    /成本未返回/.test(String(costDom.nul)) && !/cost=\$0\.0000/.test(String(costDom.nul)),
+    JSON.stringify(costDom).slice(0, 220));
+  ck("5b 压根没有 usage 信息时整行不显示（不是显示一行空的）",
+    !/cost=/.test(String(costDom.und)), JSON.stringify(costDom).slice(0, 220));
+
+  const degDom = await cdp.eval(`(()=>{
+    const D = window.__wbDispatch;
+    if (!D) return { missing: true };
+    D({ type: "degraded", content: "Prompt 已产出，但没出图", reason: "未配置图片 API Key" });
+    D({ type: "error_message", content: "自检用错误条" });
+    const deg = document.querySelector('#chatInner .bubble-degraded');
+    const err = document.querySelector('#chatInner .bubble-err');
+    const rgb = (el) => { const m = /rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/.exec(getComputedStyle(el).backgroundColor); return m ? [+m[1], +m[2], +m[3]] : null; };
+    const dr = deg ? rgb(deg) : null;
+    const er = err ? rgb(err) : null;
+    return {
+      has: !!deg,
+      text: deg ? deg.textContent : "",
+      degClass: deg ? deg.className : "",
+      errClass: err ? err.className : "",
+      diff: dr ? Math.max(dr[0], dr[1], dr[2]) - Math.min(dr[0], dr[1], dr[2]) : null,
+      sameAsErr: dr && er ? dr.join() === er.join() : null,
+    };
+  })()`);
+  ck("5b degraded 事件渲染出了一个独立气泡（不是错误条）",
+    degDom.has === true, JSON.stringify(degDom).slice(0, 220));
+  ck("5b 降级气泡同时显示正文与原因",
+    /Prompt 已产出，但没出图/.test(String(degDom.text)) && /未配置图片 API Key/.test(String(degDom.text)),
+    String(degDom.text).slice(0, 160));
+  ck("5b 降级气泡是中性色（RGB 三个通道几乎相等 = 不是红色）",
+    typeof degDom.diff === "number" && degDom.diff <= 6, `通道差 ${degDom.diff}`);
+  ck("5b 降级气泡与错误条配色不同（红色会让用户以为整轮失败）",
+    degDom.sameAsErr === false, `降级 ${JSON.stringify(degDom.diff)} / 与错误条同色=${degDom.sameAsErr}`);
+  // 🔴 A-2（服务端侧改动配套）：光比颜色不够 —— 还得证明它**用的不是错误条的 class**。
+  //    没有对照组的话，"降级气泡是灰色的"这句话也可能是"错误条本来就是灰色的"。
+  ck("5b 降级气泡的 class 里没有 bubble-err（它不是错误条换了个颜色）",
+    /bubble-degraded/.test(String(degDom.degClass)) && !/bubble-err/.test(String(degDom.degClass)),
+    `class=${degDom.degClass}`);
+  ck("5b 对照组：error_message 渲染出的确实是错误条 class（否则上面的对比没有意义）",
+    /bubble-err/.test(String(degDom.errClass)), `class=${degDom.errClass}`);
+  ck("5b 降级气泡与错误条的 class 不同（前端走的是两条渲染分支）",
+    String(degDom.degClass) !== String(degDom.errClass), `${degDom.degClass} vs ${degDom.errClass}`);
+
+  const unknownEv = await cdp.eval(`(()=>{
+    const D = window.__wbDispatch;
+    if (!D) return { missing: true };
+    try { D({ type: "__never_seen_event__", content: "x" }); } catch (e) { return { threw: String(e) }; }
+    return { threw: null };
+  })()`);
+  ck("5b 未知事件类型不抛异常（老前端遇到新服务端不会崩）",
+    unknownEv.threw === null, String(unknownEv.threw));
+  ck("5b 这一段没有未捕获异常", exceptions().length === 0, exceptions().join(" | "));
+
+  /* ── 5c. 模板详情的「支持参考图」列（M1 的界面兑现）──────────────
+   * 🔴 templates.js 里 25 个模板的 supports_image_reference 恒为 true，
+   *    所以这一列以前一直在说假话。现在读 IMG2IMG_FIT ——
+   *    选「信息图」必须显示"否"并给出理由。
+   */
+  console.log("\n5c. 模板详情的「支持参考图」列（读适用性表，不再说假话）");
+  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='chat').click()");
+  await wait(250);
+  await cdp.eval("(()=>{const s=document.getElementById('tplSide');if(s&&s.hidden)document.getElementById('tplSideBtn').click();})()");
+  await wait(400);
+  const tplDom = await cdp.eval(`(()=>{
+    const btns = [...document.querySelectorAll('#tplGrid .tpl')];
+    const target = btns.find(b => /infographic/.test(b.textContent));
+    if (!target) return { missing: true, count: btns.length };
+    target.click();
+    const rows = [...document.querySelectorAll('#tplDetail table tr')];
+    const row = rows.find(r => /支持参考图/.test(r.textContent));
+    const cell = row && row.querySelector('td') ? row.querySelector('td').textContent : "";
+    return { count: btns.length, cell };
+  })()`);
+  ck("5c 模板库 25 个模板都渲染出来了", tplDom.count === 25, `实际 ${tplDom.count} 个`);
+  ck("5c 信息图的「支持参考图」显示为否并给出理由（不再是恒为真）",
+    /^否/.test(String(tplDom.cell)) && /信息图/.test(String(tplDom.cell)), JSON.stringify(tplDom).slice(0, 220));
 } catch (e) {
   fail++;
   console.log(`  ✗ 自检中断：${e.message}`);
@@ -888,7 +1183,7 @@ try {
   br.kill();
   srv.kill();
   await wait(400);
-  try { fs.rmSync(PROFILE, { recursive: true, force: true }); } catch { /* ignore */ }
+  try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch { /* ignore */ }
   try { fs.rmSync(TMP_DATA, { recursive: true, force: true }); } catch { /* ignore */ }
 }
 
@@ -923,11 +1218,11 @@ const hasOpenAttr = (tag) => /\sopen(?=[\s/>])/.test(tag);
 /* 6.1 视图数恰好 8；词库是独立的第 8 个一等页面；不许出现第 9 个视图 */
 const sectionViews = [...HTML_SRC.matchAll(/<section[^>]*class="view[^"]*"[^>]*data-view="([^"]+)"/g)].map((m) => m[1]);
 const viewNames = [...new Set([...HTML_SRC.matchAll(/data-view="([^"]+)"/g)].map((m) => m[1]))];
-ck("6.1 <section> 视图恰好 8 个（不许出现第 9 个视图）", sectionViews.length === 8,
+ck("6.1 <section> 视图恰好 5 个（合并后的目标结构）", sectionViews.length === 5,
   `实际 ${sectionViews.length} 个：${sectionViews.join(",")}`);
-ck("6.1 全页 data-view 唯一名字也是 8 个（nav 与 section 不各带一套）", viewNames.length === 8,
+ck("6.1 全页 data-view 唯一名字也是 5 个（nav 与 section 不各带一套）", viewNames.length === 5,
   `实际 ${viewNames.length} 个：${viewNames.join(",")}`);
-ck("6.1 8 个视图里含「本周词库」words（新增的第 8 个一等页面）",
+ck("6.1 5 个视图里含「词库」words（独立数据资产）",
   viewNames.includes("words") && sectionViews.includes("words"));
 ck("6.1 words 在导航里是独立入口（不是寄生在 listing 抽屉里）",
   /<button[^>]*data-view="words"/.test(HTML_SRC));
@@ -1060,6 +1355,10 @@ ck("6.11 来源数据只在新增兄弟字段 gapsDetail（并同时给 coverage
 
 console.log("\n" + "─".repeat(60));
 console.log(`共 ${pass + fail} 条断言：通过 ${pass}，失败 ${fail}`);
+if (netPass + netFail > 0) {
+  console.log(`另有联网附加断言 ${netPass + netFail} 条（通过 ${netPass}，未过 ${netFail}）—— 不进总数、不影响退出码：` +
+    `它们验的是"外面那个网站今天给不给数据"，不是"我们的代码对不对"。`);
+}
 fail += checkAssertCount("browser-selftest", pass + fail);
 console.log(fail ? "有失败项 ✗" : "全部通过 ✓");
 exitCode = fail ? 1 : 0;

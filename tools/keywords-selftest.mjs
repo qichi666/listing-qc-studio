@@ -22,7 +22,7 @@ import {
   buildSnapshot, emptySnapshot, isEmpty, staleness, digestOf, lookup, queryKeywords, termKey, CAPS, SCHEMA,
   MAX_KEYWORD_LIMIT, diffAsins, compareSnapshots,
 } from "../assets/keyword-vault.js";
-import { readLatest, latestPath, nextHistoryPath } from "../assets/keywords-store.js";
+import { readLatest, latestPath, nextHistoryPath, historyCostFields } from "../assets/keywords-store.js";
 import { resolveRoots, OVERLAY_SCHEMA } from "../assets/keyword-roots.js";
 import { ROOTS, ROOT_GROUPS, ROOT_TO_GROUP } from "../assets/keyword-seeds.js";
 import { suggestUrl, parseSuggestions, normalizeSite, MARKET, SITE_KEYS } from "../assets/amazon-suggest.js";
@@ -236,6 +236,51 @@ try {
   ck("sources 里两路都记了状态", snap.sources?.suggest?.status === "ok" && snap.sources?.bestsellers?.status === "ok",
     JSON.stringify(snap.sources));
   ck("历史摘要也写了", fs.existsSync(path.join(tmp, "history", `${snap.generatedAt.slice(0, 10)}.json`)));
+
+  /* ── C8：history 摘要里的采集成本字段（真读文件，不是 grep 源码）──
+   * 🔴 为什么值得单独断：这三个数（预算初值 / 已用 / 本轮耗时）是**采集侧**的账，
+   *    以前只出现在终端报告里 —— 关掉终端就没了，落盘的文件里查不到。
+   *    现在它们进了 history 摘要，任何人都能手算对账。
+   */
+  const histFile = path.join(tmp, "history", `${snap.generatedAt.slice(0, 10)}.json`);
+  const hist = JSON.parse(fs.readFileSync(histFile, "utf8"));
+  ck("🔴 C8：history 摘要带 budgetPlanned（预算**初值**，不是被递减后的 0）",
+    typeof hist.budgetPlanned === "number" && hist.budgetPlanned > 0, String(hist.budgetPlanned));
+  ck("🔴 C8：history 摘要带 budgetUsed（= 初值 − 剩余，不超过初值）",
+    typeof hist.budgetUsed === "number" && hist.budgetUsed >= 0 && hist.budgetUsed <= hist.budgetPlanned,
+    `used=${hist.budgetUsed} planned=${hist.budgetPlanned}`);
+  ck("🔴 C8：history 摘要带 elapsedMs（本轮采集耗时，毫秒）",
+    typeof hist.elapsedMs === "number" && hist.elapsedMs >= 0, String(hist.elapsedMs));
+  ck("🔴 C8：digestOf 的投影字段一个没少（合并是在写入处做的，不是改契约）",
+    Array.isArray(hist.topTerms) && hist.asinRanks && typeof hist.asinRanks === "object" && hist.schema === SCHEMA,
+    Object.keys(hist).join(","));
+  ck("🔴 C8：读侧归一化：新的历史文件三个数都能读出来",
+    historyCostFields(hist).budgetPlanned === hist.budgetPlanned
+    && historyCostFields(hist).budgetUsed === hist.budgetUsed
+    && historyCostFields(hist).elapsedMs === hist.elapsedMs,
+    JSON.stringify(historyCostFields(hist)));
+  ck("🔴 C8：读侧归一化：旧格式历史文件（没有这三个字段）→ 一律 null，不编数",
+    historyCostFields({ schema: SCHEMA }).budgetPlanned === null
+    && historyCostFields({ schema: SCHEMA }).budgetUsed === null
+    && historyCostFields({ schema: SCHEMA }).elapsedMs === null,
+    JSON.stringify(historyCostFields({ schema: SCHEMA })));
+
+  /* 🔴 零迁移：把**现存**的历史文件拷进临时目录再跑一次采集，
+   *    它们必须逐字节不变 —— 回写旧历史等于「为了迁就新代码去改旧事实」。 */
+  const histKeep = path.join(tmp, "keep");
+  fs.mkdirSync(path.join(histKeep, "history"), { recursive: true });
+  const REAL_HIST = path.join(HERE, "data", "keywords", "history");
+  const realFiles = fs.existsSync(REAL_HIST) ? fs.readdirSync(REAL_HIST).filter((f) => f.endsWith(".json")).sort() : [];
+  for (const f of realFiles) fs.copyFileSync(path.join(REAL_HIST, f), path.join(histKeep, "history", f));
+  const beforeKeep = realFiles.map((f) => [f, fs.readFileSync(path.join(histKeep, "history", f), "utf8")]);
+  run(["--dry-run", "--out", histKeep, "--fixture", FIXTURE]);
+  const unchangedKeep = beforeKeep.every(([f, txt]) => fs.readFileSync(path.join(histKeep, "history", f), "utf8") === txt);
+  ck("🔴 C8：零迁移 —— 现存历史文件逐字节不变（不回写旧事实、不零回填）",
+    realFiles.length === 0 || unchangedKeep,
+    `现存 ${realFiles.length} 份，逐字节不变=${unchangedKeep}`);
+  ck("🔴 C8：采集器确实在**新**文件里写了这三个数（没往旧文件里塞）",
+    beforeKeep.every(([f]) => !fs.readFileSync(path.join(histKeep, "history", f), "utf8").includes("budgetPlanned")),
+    "旧文件里不该出现新字段");
   ck("ASIN 带 priceKnown（把「没标价」与「没抓到价格」分开）",
     snap.asins.every((a) => typeof a.priceKnown === "boolean"), JSON.stringify(snap.asins[0] || {}).slice(0, 120));
 

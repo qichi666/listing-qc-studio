@@ -18,9 +18,9 @@ import * as A from "./amazon.js";
 import * as STORE from "./store.js";
 import {
   getConfig, setConfig, DEFAULT_CONFIG, probeServer, clearProbeCache,
-  uploadImage, downloadText, downloadJSON, apiUrl,
+  uploadImage, downloadText, downloadJSON, apiUrl, postAgent, getAgentHistory,
 } from "./api.js";
-import { runTurn, runImg2ImgTurn, generateOne, isGenerateIntent, isNegative, runLocalTurn, packPayload } from "./orchestrator.js";
+import { runTurn, runImg2ImgTurn, generateOne, isGenerateIntent, isNegative, runLocalTurn, packPayload, formatUsageCost, hasUsageRow, normalizeDegraded } from "./orchestrator.js";
 // 2026-11 P2：A+ 骨架 / 批量质检 / 竞品 CSV 导入。
 // 三块都写成**纯函数模块**（不碰 document），理由和评分、评论分析一样：
 // 只有在 Node 里能 import 直接跑，自检才可能断言到细节，而不是"点一下没报错"。
@@ -264,6 +264,7 @@ function uiConfirm(o = {}) {
 
 async function boot() {
   bindNav();
+  bindListingModes();
   bindFieldTabs();
   bindMore();
   bindComposer();
@@ -274,10 +275,13 @@ async function boot() {
   bindCapture();
   bindLibrary();
   bindVault();
+  bindAssets();
   bindWords();
   bindSettings();
+  bindAgent();
   bindExternal();
   renderTemplateGrid();
+  renderBookmarklet();   // 素材抽屉在 Listing 页里，boot 时就把它填好（点开即用，不必等视图）
   renderListingLimits();
   pushWelcome();
   renderMessages();
@@ -285,10 +289,11 @@ async function boot() {
   renderStatus();
   renderRembgStatus();
   extRenderStatus();   // 只读与否要等 probe 回来才知道，所以这里再刷一次那张卡
+  agentReflectReadonly();
   // 按 URL 落到对应视图（分享链接 / F5 / 后退键都靠这一步）。
   // 没有 hash 或 hash 不认识时，带 fromHash 走一次 = 不写 URL，停在 HTML 里默认的那一页。
   const wantedView = location.hash.replace(/^#/, "");
-  if (VIEW_NAMES.has(wantedView)) goView(wantedView, { fromHash: true });
+  if (VIEW_NAMES.has(wantedView) || LEGACY_VIEWS[wantedView]) goView(wantedView, { fromHash: true });
   syncSettingsForm();
   reflectConfigIntoUI();
   // 🔴 必须放在最后：先把所有下拉的选项与初始值填完，再接管它们的"点开"行为，
@@ -341,6 +346,18 @@ function reflectConfigIntoUI() {
  */
 const VIEW_NAMES = new Set($$(".view").map((v) => v.dataset.view));
 
+/**
+ * 旧深链兼容：合并前的 4 个视图名，落到新视图 + 子状态。
+ * 🔴 不能直接删 —— 文档、书签、分享链接里都有 `#templates` 这类地址，
+ *    删掉就是"点开一片空白"，而截图里看不出来。
+ */
+const LEGACY_VIEWS = {
+  templates: { view: "chat", panel: "tpl" },
+  capture: { view: "listing", panel: "src" },
+  library: { view: "assets", tab: "images" },
+  vault: { view: "assets", tab: "records" },
+};
+
 /** 写 hash 会触发 hashchange；用它区分"是我自己写的"和"用户按了后退"。 */
 let hashSelfWrite = false;
 
@@ -352,9 +369,12 @@ function bindNav() {
   //    视图是纯内存状态时这三件事同时坏，而它们在截图里一点都看不出来。
   window.addEventListener("hashchange", () => {
     if (hashSelfWrite) { hashSelfWrite = false; return; }
-    const name = location.hash.replace(/^#/, "");
-    if (!VIEW_NAMES.has(name) || name === S.view) return;
-    goView(name, { fromHash: true });
+    const raw = location.hash.replace(/^#/, "");
+    const target = LEGACY_VIEWS[raw] ? LEGACY_VIEWS[raw].view : raw;
+    if (!VIEW_NAMES.has(target)) return;
+    // 同一个视图也要放行旧子页 hash：`#chat` → `#templates` 应当展开模板面板。
+    if (target === S.view && !LEGACY_VIEWS[raw]) return;
+    goView(raw, { fromHash: true });
   });
 }
 
@@ -367,6 +387,11 @@ function bindNav() {
  * @param {{fromHash?: boolean}} [opts] fromHash=true 表示"这次是 hash 变过来的"，不要再写回 hash
  */
 function goView(name, opts = {}) {
+  const legacy = LEGACY_VIEWS[name];
+  if (legacy) {
+    name = legacy.view;
+    opts = { ...opts, panel: legacy.panel || opts.panel, tab: legacy.tab || opts.tab };
+  }
   if (!name || !VIEW_NAMES.has(name)) return;
   S.view = name;
   $$("#nav button").forEach((x) => x.classList.toggle("on", x.dataset.view === name));
@@ -375,11 +400,45 @@ function goView(name, opts = {}) {
     hashSelfWrite = true;
     location.hash = name;     // 推一条历史，后退键才能在视图之间走
   }
-  if (name === "templates") renderTemplateGrid();
-  if (name === "capture") renderBookmarklet();
-  if (name === "library") renderLibrary();
-  if (name === "vault") renderVault();
+  // 子状态：模板面板 / 素材抽屉 / 产出 tab。视图内的"子页面"不再是独立窗口，
+  // 但旧链接与文档里的地址仍然要能落到正确位置。
+  if (name === "chat" && opts.panel === "tpl") openTplSide(true);
+  if (name === "listing") {
+    renderBookmarklet();
+    // 模式是视图内子状态：深链/跨页跳转带上 panel 就切模式，普通点导航回到起点（素材）。
+    if (LISTING_MODES.includes(opts.panel)) setListingMode(opts.panel);
+    else if (!opts.fromHash || !$(".pane-wide[data-workmode]")?.dataset.workmode) setListingMode("src");
+    if (opts.panel === "src") openSrcDrawer(true);
+  }
+  if (name === "assets") setAssetsTab(opts.tab || "images");
   if (name === "words") loadWords();
+}
+
+/* ── Listing 工作模式：素材 → 文案 → 进阶（视图内子状态，不写 hash） ──
+ * 三条路径互斥显示。模式名清单只在这里定义一次，DOM / CSS / goView 都按它对齐；
+ * 别再在别处抄一份，否则「tab 点了没反应」「深链落到旧模式」会同时出现。 */
+const LISTING_MODES = ["src", "edit", "tools"];
+
+function setListingMode(mode) {
+  const pane = $(".pane-wide[data-workmode]");
+  const bar = $("#listingModes");
+  if (!pane || !bar) return;
+  const want = LISTING_MODES.includes(mode) ? mode : "src";
+  pane.dataset.workmode = want;
+  $$("button[data-mode]", bar).forEach((b) => {
+    const on = b.dataset.mode === want;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", String(on));
+  });
+}
+
+function bindListingModes() {
+  const bar = $("#listingModes");
+  if (!bar) return;
+  $$("button[data-mode]", bar).forEach((b) =>
+    b.addEventListener("click", () => setListingMode(b.dataset.mode))
+  );
+  setListingMode("src"); // 初始化 aria-selected，和 HTML 里 data-workmode="src" 对齐
 }
 
 /**
@@ -444,6 +503,11 @@ function msg(partial) {
 
 function dispatch(ev) {
   switch (ev.type) {
+    // 🔴 C2 的正反例（❌ / ✅）**不在前端另做一套渲染**。
+    //    唯一权威来源是 orchestrator.runImg2ImgTurn() 拼出的那段 markdown
+    //    （"### 参考图怎么用（两种走偏）"，文案沉在 prompt-engine 的 IMG2IMG_USAGE_CONTRAST），
+    //    它随 ai_response 事件原样送上来，这里只负责 markdown 渲染。
+    //    前端另写一份就会和后端文案分叉 —— 同一件事两份真相，比少写一段更糟。
     case "ai_response": {
       const last = S.messages[S.messages.length - 1];
       if (last && last.role === "assistant" && !last.toolName && !(last.images || []).length) {
@@ -474,6 +538,7 @@ function dispatch(ev) {
       msg({
         role: "assistant", content: "",
         images: [{ url: ev.url, filename: ev.filename, description: ev.description }],
+        ...(ev.ready === false ? { toolDetail: (ev.reviewReasons || []).join("；") } : {}),
       });
       break;
     case "pack_ready": {
@@ -490,11 +555,32 @@ function dispatch(ev) {
     case "error_message":
       msg({ role: "error", content: ev.content || "未知错误" });
       break;
+    // 🔴 "降级"事件：流程**跑完了**，只是其中一环没跑成。
+    //    例如：Prompt 已经产出并发出去了，只是没配图片 API Key 所以没出图。
+    //    这类情况**不是错误** —— 用 error_message（红条）会让用户以为整轮失败了，
+    //    从而丢掉已经拿到的 Prompt。所以单独走一个中性样式的气泡。
+    //    字段契约：{ type: "degraded", content, reason? }
+    //    归一化在 orchestrator.normalizeDegraded（产出/消费共用一份口径），
+    //    前端不再自己写一遍"content 为空时显示什么"。
+    case "degraded": {
+      const d = normalizeDegraded(ev);
+      msg({ role: "degraded", content: d.content, reason: d.reason });
+      break;
+    }
     default:
+      // ⚠️ 未知事件类型静默忽略 —— 服务端先发新版（多发 degraded 等新事件）、
+      //    前端后升级时不会因为"不认识这个事件"而整个聊天区崩掉。
       break;
   }
   renderMessages();
 }
+
+// 🔴 自检钩子：把事件分发口挂到 window 上，供 tools/browser-selftest.mjs 驱动。
+//    为什么需要它：成本三态与降级气泡是**渲染层**的事实，
+//    只看源码（grep）证明不了"页面上真的长这样" —— 必须把一条 usage / degraded
+//    事件真送进 dispatch，看 DOM 里出来的是什么。
+//    它只是一个函数引用，没有任何副作用；生产环境无害。
+window.__wbDispatch = dispatch;
 
 /* ─────────────────────── 聊天渲染 ─────────────────────── */
 
@@ -566,6 +652,27 @@ function renderOne(m) {
     return d;
   }
 
+  // 🔴 降级提示：流程跑完了，但有一环没跑成（例如没配 Key → Prompt 出了、图没出）。
+  //    样式用中性色（slate），**不用 .bubble-err** —— 红色会让用户以为整轮失败，
+  //    从而把已经拿到的 Prompt 也一起丢掉。
+  if (m.role === "degraded") {
+    const d = document.createElement("div");
+    d.className = "row s";
+    const b = document.createElement("div");
+    b.className = "bubble-degraded";
+    b.textContent = m.content;
+    if (m.reason) {
+      const r = document.createElement("div");
+      r.style.marginTop = "4px";
+      r.style.opacity = "0.75";
+      r.style.fontSize = "11.5px";
+      r.textContent = `原因：${m.reason}`;
+      b.appendChild(r);
+    }
+    d.appendChild(b);
+    return d;
+  }
+
   if (m.role === "pack") return renderPackCard(m);
 
   // assistant：可能同时有文字 + 图片 + usage
@@ -594,12 +701,20 @@ function renderOne(m) {
       </div>`;
     wrap.appendChild(c);
   }
-  if (m.usage) {
+  // 🔴 成本三态：数字 / null / undefined。
+  //    之前写的是 `?? 0` —— 把"上游没返回成本"渲染成 $0.0000，
+  //    跟"真花了 0 块"**不可区分**：用户以为没花钱，实际服务端可能已经扣了钱。
+  //    所以：数字 → 照实显示；null（明确未知）→ "成本未返回"；
+  //    undefined（压根没有 usage 信息）→ 整行不显示（没有耗时也没有成本，显示一行空信息没意义）。
+  //    口径在 orchestrator.formatUsageCost / hasUsageRow（两端共用一份），前端不再自己判断。
+  const usage = m.usage;
+  if (hasUsageRow(usage)) {
     const u = document.createElement("div");
     u.style.fontSize = "11px";
     u.style.color = "var(--slate-400)";
     u.style.fontFamily = "var(--mono)";
-    u.textContent = `cost=$${(m.usage.cost ?? 0).toFixed(4)} · ${((m.usage.duration_ms ?? 0) / 1000).toFixed(1)}s${m.usage.note ? " · " + m.usage.note : ""}`;
+    const costText = formatUsageCost(usage.cost);
+    u.textContent = `cost=${costText} · ${((usage.duration_ms ?? 0) / 1000).toFixed(1)}s${usage.note ? " · " + usage.note : ""}`;
     wrap.appendChild(u);
   }
   d.appendChild(wrap);
@@ -859,7 +974,21 @@ async function send(pack) {
   toggleThinkingUI();
 }
 
-/* ─────────────────────── 模板库 ─────────────────────── */
+/* ─────────────────────── 模板面板（创作台右侧，不再是独立页）─────────────────────── */
+
+/**
+ * 面板开关。默认：宽屏展开、窄屏收起（窄屏展开时是浮层，不挤压对话区）。
+ * @param {boolean} [open] 不传 = 切换
+ */
+function openTplSide(open) {
+  const side = $("#tplSide");
+  if (!side) return;
+  const want = open === undefined ? side.hidden : Boolean(open);
+  side.hidden = !want;
+  const btn = $("#tplSideBtn");
+  if (btn) btn.setAttribute("aria-expanded", String(want));
+  if (want) renderTemplateGrid();
+}
 
 function bindTemplates() {
   $("#tplSearch").addEventListener("input", renderTemplateGrid);
@@ -874,7 +1003,7 @@ function bindTemplates() {
     const ta = $("#input");
     if (!ta.value.trim() && subject && !subject.includes("{PRODUCT}")) ta.value = `给「${subject}」做一张图`;
     S.input = ta.value;
-    $$("#nav button").find?.((b) => b.dataset.view === "chat")?.click();
+    // 模板面板就在同一页：不再跳到"模板页"，直接把焦点还给输入框。
     ta.focus();
   });
   $("#tplAuto").addEventListener("click", () => {
@@ -902,6 +1031,13 @@ function bindTemplates() {
     catch { $("#tplCopy").textContent = "复制失败，请手动选中"; }
     setTimeout(() => ($("#tplCopy").textContent = "复制 Prompt"), 1500);
   });
+
+  // 面板开关。窄屏默认收起：320px 在 1024 宽里会挤压对话区，改成按需浮层。
+  const sideBtn = $("#tplSideBtn");
+  if (sideBtn) sideBtn.addEventListener("click", () => openTplSide());
+  const sideClose = $("#tplSideClose");
+  if (sideClose) sideClose.addEventListener("click", () => openTplSide(false));
+  if (window.matchMedia && window.matchMedia("(max-width: 1100px)").matches) openTplSide(false);
 }
 
 const MATCH_SOURCE_LABEL = {
@@ -983,10 +1119,29 @@ function renderTemplateGrid() {
   renderTemplateDetail();
 }
 
+/**
+ * 「支持参考图」的**三段口径**：模板适不适合 × 上游收不收 × 为什么。
+ * 🔴 只看模板表会说谎：智谱 /images/generations 只收文本（2026-12-07 官方文档核实），
+ *    模板再适合也送不进去。两件事都对，才配说"是"。
+ */
+function refCell(fit) {
+  const upstream = S.probe?.capabilities?.imageToImage;
+  if (!upstream) {
+    return `否<div class="hint">当前生图上游不接受图片输入（只收文本），所以任何模板都用不上参考图。` +
+      `换支持参考图的服务商并在 <code>.env.local</code> 配 <code>IMG_IMG2IMG_FIELD</code> 后可用。` +
+      `模板本身：${escapeHtml(fit.reason)}</div>`;
+  }
+  return `${fit.supported ? "是" : "否"}<div class="hint">${escapeHtml(fit.reason)}</div>`;
+}
+
 function renderTemplateDetail() {
   const t = P.TEMPLATES[S.selectedTemplate];
   if (!t) return;
   const fields = Object.entries(t.prompt_template || {});
+  // 🔴 「支持参考图」读 IMG2IMG_FIT，不再读 templates.js 的 supports_image_reference。
+  //    后者 25 个模板恒为 true —— 界面一直在说假话：用户选「信息图」它也说支持，
+  //    实际上信息图的 callout 指向具体部件，改场景就会指错位置（做不出来）。
+  const fit = P.img2imgFit(t.id);
   $("#tplDetail").innerHTML = `
     <h3>${t.order} · ${escapeHtml(t.name)} <span class="chip p">${escapeHtml(t.id)}</span></h3>
     <p class="hint">${escapeHtml((t.keywords || []).join("、"))}</p>
@@ -997,7 +1152,7 @@ function renderTemplateDetail() {
       <tr><th>category_tips</th><td>${Object.entries(t.category_tips || {}).map(([k, v]) => `<div><code>${escapeHtml(k)}</code>: ${escapeHtml(String(v))}</div>`).join("") || "—"}</td></tr>
       <tr><th>示例</th><td>${(t.examples || []).map((e) => `<div style="font-family:var(--mono);font-size:11.5px;margin-bottom:4px">${escapeHtml(e)}</div>`).join("") || "—"}</td></tr>
       <tr><th>anti_ai_tips</th><td>${t.anti_ai_tips ? escapeHtml(t.anti_ai_tips) : "—"}</td></tr>
-      <tr><th>支持参考图</th><td>${t.supports_image_reference ? "是" : "否"}</td></tr>
+      <tr><th>支持参考图</th><td>${refCell(fit)}</td></tr>
     </table>`;
 }
 
@@ -1358,7 +1513,10 @@ function bindListing() {
   if ($("#batchMax")) $("#batchMax").textContent = String(BATCH_MAX);
   // 「生成并质检」：草稿真的写进输入框之后才跑质检 —— 否则检的是生成前的内容。
   // 有冲突时先弹三选一，选了哪个再跑；点「取消」则不跑（用户可以自己按「跑质检」）。
-  $("#btnLintDraft").addEventListener("click", () => generateDraft({ after: runLint }));
+  $("#btnLintDraft").addEventListener("click", () => {
+    setListingMode("edit");  // 主按钮在页头，点完必须让人看见生成的草稿和体检结果
+    generateDraft({ after: runLint });
+  });
   $("#btnExportListing").addEventListener("click", () => {
     S.listing = currentListing();
     const f = L.exportListingFields(S.listing, lintCtx());
@@ -3262,6 +3420,34 @@ async function rembgLibraryFile(name, btn) {
   }
 }
 
+/* ─────────────────────── 我的产出：图片 / 记录两个 tab ───────────────────────
+ * 两套存储（本机 data/gen 与浏览器 IndexedDB）对用户是同一件事：我做过的东西。
+ * tab 只切换视图，**不复制**任何渲染逻辑 —— 两边仍走原来的 renderLibrary / renderVault。
+ */
+function setAssetsTab(tab) {
+  const t = tab === "records" ? "records" : "images";
+  $$("#assetsTabs button").forEach((b) => b.classList.toggle("on", b.dataset.atab === t));
+  $$(".apane").forEach((p) => { p.hidden = p.dataset.apane !== t; });
+  if (t === "records") renderVault();
+  else renderLibrary();
+}
+
+function bindAssets() {
+  $$("#assetsTabs button").forEach((b) => {
+    b.addEventListener("click", () => setAssetsTab(b.dataset.atab));
+  });
+}
+
+/* ─────────────────────── 素材抽屉（Listing 页顶部，不再是独立页）─────────────────────── */
+
+function openSrcDrawer(open) {
+  const d = $("#srcDrawer");
+  if (!d) return;
+  const want = open === undefined ? !d.open : Boolean(open);
+  d.open = want;
+  if (want) d.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 function bindLibrary() {
   $("#btnLibRefresh").addEventListener("click", () => renderLibrary());
   // 搜索是**纯前端过滤**：lastLibrary 已经在内存里，不需要为一个输入框再打一次接口。
@@ -3367,6 +3553,7 @@ function renderLibGrid() {
     <div class="lib-card">
       <a href="${escapeHtml(f.url)}" target="_blank" rel="noopener"><img src="${escapeHtml(f.url)}" alt="${escapeHtml(f.name)}" loading="lazy"></a>
       <div class="m">
+        ${f.name.startsWith("ready-") ? '<span class="lib-status ok">可直用</span>' : f.name.startsWith("review-") ? '<span class="lib-status warn">待复核</span>' : ""}
         <code>${escapeHtml(f.name)}</code>
         <span>${escapeHtml(f.sizeText)} · ${escapeHtml(fmtStamp(f.mtime))}</span>
       </div>
@@ -3539,8 +3726,8 @@ async function renderVault() {
       const p = rec.payload;
       if (p && p.kind === "search") { S.search = p; S.product = null; renderSearch(p); }
       else { S.product = p; S.search = null; renderProduct(p); }
-      // 载入后自动跳回采集页，否则用户按了按钮却看不到任何变化
-      $$("#nav button").find((x) => x.dataset.view === "capture").click();
+      // 载入后回到 Listing 页并展开素材抽屉，否则用户按了按钮却看不到任何变化
+      goView("listing", { panel: "src" });
       $("#captureOut").scrollIntoView({ behavior: "smooth", block: "start" });
     };
   });
@@ -3743,7 +3930,10 @@ function bindWords() {
       box.value = rows.map((k) => k.term).join(", ");
       // 程序里写 .value 不会触发 input，字数 chip 与超限红点会停在旧值上。
       box.dispatchEvent(new Event("input", { bubbles: true }));
-      goView("listing");
+      goView("listing", { panel: "edit" });  // 「送进文案页」必须落到文案模式，不是素材页
+      // 词库是独立页，跨页之后要把落点指出来 —— 否则用户只看到"跳了一下"。
+      box.scrollIntoView({ behavior: "smooth", block: "center" });
+      box.focus({ preventScroll: true });
     });
 
   /* 折叠扩展区（6 组）：按钮逐个显式绑定；两个要独立取数的区只在展开时请求。
@@ -4773,6 +4963,263 @@ function renderRembgStatus() {
   el.textContent = S.probe.capabilities?.rembg
     ? "已启用：图片库每张图会多一个「抠图」按钮，结果存进 data/gen。"
     : "未启用（REMBG_URL 未配置）。这不影响其它任何功能 —— 少的就是「一键去背景」这一步。";
+}
+
+/* ─────────────────────── Agent 轨迹（设置页）───────────────────────
+ * 这块的唯一目的：让"它拆了哪几步、哪步失败了、为什么"能被看见。
+ * 没有它，Agent 失败时用户只会看到一句"失败了"，然后开始怀疑整个工具。
+ *
+ * 两条实现约束：
+ *   1. **不用 innerHTML 拼模型/用户文本** —— 一律 createElement + textContent。
+ *      轨迹里会出现用户输入的标题、工具的报错原文，拼字符串就是给自己开 XSS 口子。
+ *   2. **步骤行按 step_id 复用**，不是每次事件重画整块 —— 重画会让用户正在读的那行闪掉。
+ */
+let agentAbort = null;
+let agentRows = new Map();
+let agentSession = "";
+
+function agentStepRow(id) {
+  const el = document.createElement("div");
+  el.className = "agentstep";
+  const st = document.createElement("span"); st.className = "st"; st.textContent = "待执行";
+  const nm = document.createElement("span"); nm.className = "nm";
+  const ms = document.createElement("span"); ms.className = "ms";
+  el.append(st, nm, ms);
+  agentRows.set(id, { el, st, nm, ms });
+  return el;
+}
+
+function agentSetStatus(text, cls = "") {
+  const el = $("#agentStatus");
+  if (!el) return;
+  el.textContent = text;
+  el.className = "hint" + (cls ? " " + cls : "");
+}
+
+function agentCtx() {
+  // 把「文案与质检」页当前填的东西带上；空字段不传，交给工具自己判"数据不足"。
+  const l = currentListing();
+  const c = lintCtx();
+  const listing = {};
+  for (const [k, v] of Object.entries({ ...l, ...c })) {
+    if (v === undefined || v === null || v === "") continue;
+    if (Array.isArray(v) && !v.length) continue;
+    listing[k] = v;
+  }
+  return { listing };
+}
+
+function bindAgent() {
+  const runBtn = $("#btnAgentRun");
+  const stopBtn = $("#btnAgentStop");
+  const steps = $("#agentSteps");
+  const goalEl = $("#agentGoal");
+  if (!runBtn || !steps) return;
+
+  const setBusy = (busy) => {
+    // 只读演示版：服务端对 /api/agent/* 直接 403，按钮必须先说"不可用"，
+    // 否则用户点下去只等到一条失败提示 —— 前端和后端对"能不能做"要有同一个答案。
+    runBtn.disabled = busy || S.probe?.capabilities?.readonly === true;
+    stopBtn.disabled = !busy;
+    goalEl.disabled = busy || S.probe?.capabilities?.readonly === true;
+  };
+
+  const start = async (answers = null, opts = {}) => {
+    const goal = String(goalEl.value || "").trim();
+    if (!goal) { agentSetStatus("先写一句要做什么", "warn"); return; }
+    // 每次新任务换一个会话 id：回答过的内容要跟着这次任务走，不能串到上一次。
+    // 确认写操作是"同一次任务"，必须沿用原来的会话 id，否则记忆里会被记成两件事。
+    if (!answers && !opts.confirm) agentSession = "web-" + Math.random().toString(36).slice(2, 10);
+
+    if (!opts.confirm) { agentRows = new Map(); steps.textContent = ""; }
+    setBusy(true);
+    agentSetStatus(opts.confirm ? "已确认，执行中…" : "规划中…");
+    agentAbort = new AbortController();
+
+    try {
+      await postAgent({
+        goal, ctx: agentCtx(), answers, sessionId: agentSession,
+        confirm: opts.confirm === true,
+        signal: agentAbort.signal,
+        onEvent: (ev) => {
+          if (ev.type === "plan_ready") {
+            const list = (ev.plan && ev.plan.steps) || [];
+            for (const s of list) steps.appendChild(agentStepRow(s.id));
+            agentSetStatus(`已规划 ${list.length} 步（${ev.source === "model" ? "模型" : "规则"}）`);
+            return;
+          }
+          // 写操作预览：把"要动哪个工具、带什么参数"摊开给用户看，点过确认才执行。
+          if (ev.type === "awaiting_confirmation") {
+            const box = document.createElement("div");
+            box.className = "agentask";
+            const p = document.createElement("p");
+            p.textContent = `有 ${(ev.steps || []).length} 个写操作需要你确认：`;
+            box.appendChild(p);
+            for (const s of ev.steps || []) {
+              const line = document.createElement("div");
+              line.className = "agentstep warn";
+              const st = document.createElement("span"); st.className = "st"; st.textContent = "待确认";
+              const nm = document.createElement("span"); nm.className = "nm";
+              // 🔴 textContent：args 里是用户输入的标题/文案，拼字符串就是给自己开 XSS 口子。
+              nm.textContent = `${s.tool}(${JSON.stringify(s.args || {})})`;
+              line.append(st, nm);
+              box.appendChild(line);
+            }
+            const row = document.createElement("div");
+            row.className = "rowline";
+            const yes = document.createElement("button");
+            yes.className = "btn primary sm"; yes.textContent = "确认执行";
+            yes.addEventListener("click", () => { box.remove(); start(null, { confirm: true }); });
+            const no = document.createElement("button");
+            no.className = "btn ghost sm"; no.textContent = "取消";
+            no.addEventListener("click", () => { box.remove(); agentSetStatus("已取消，没有执行任何写操作", "warn"); });
+            row.append(yes, no);
+            box.appendChild(row);
+            steps.appendChild(box);
+            agentSetStatus("等你确认写操作", "warn");
+            return;
+          }
+          if (ev.type === "step_start") {
+            const r = agentRows.get(ev.step_id);
+            if (r) { r.st.textContent = "执行中"; r.nm.textContent = ev.tool; }
+            return;
+          }
+          if (ev.type === "step_ok") {
+            const r = agentRows.get(ev.step_id);
+            if (r) {
+              r.el.classList.add("ok");
+              r.st.textContent = ev.degraded_from ? "降级" : "完成";
+              r.nm.textContent = ev.tool + (ev.degraded_from ? `（原 ${ev.degraded_from}）` : "");
+              r.ms.textContent = `${ev.cost_ms} ms`;
+              if (ev.degraded_from) r.el.classList.add("warn");
+            }
+            return;
+          }
+          if (ev.type === "step_failed") {
+            const r = agentRows.get(ev.step_id);
+            if (r) {
+              r.el.classList.add("bad");
+              r.st.textContent = "失败";
+              r.nm.textContent = `${ev.tool}：${ev.error || "未产出"}`;
+            }
+            return;
+          }
+          if (ev.type === "step_skipped") {
+            const r = agentRows.get(ev.step_id);
+            if (r) {
+              r.el.classList.add("warn");
+              r.st.textContent = "跳过";
+              r.nm.textContent = `${ev.tool}：${ev.reason || "上游未产出"}`;
+            }
+            return;
+          }
+          if (ev.type === "replan") {
+            const d = document.createElement("div");
+            d.className = "agentstep warn";
+            const st = document.createElement("span"); st.className = "st"; st.textContent = "重规划";
+            const nm = document.createElement("span"); nm.className = "nm";
+            nm.textContent = `第 ${ev.attempt} 次：${(ev.problems || []).join("；")}`;
+            d.append(st, nm);
+            steps.appendChild(d);
+            return;
+          }
+          if (ev.type === "awaiting_user") {
+            const box = document.createElement("div");
+            box.className = "agentask";
+            const p = document.createElement("p");
+            p.textContent = ev.question || "需要你确认一下";
+            box.appendChild(p);
+            const row = document.createElement("div");
+            row.className = "rowline";
+            for (const opt of ev.options || []) {
+              const b = document.createElement("button");
+              b.className = "btn sm";
+              b.textContent = String(opt);
+              b.addEventListener("click", () => { box.remove(); start({ choice: opt }); });
+              row.appendChild(b);
+            }
+            box.appendChild(row);
+            steps.appendChild(box);
+            agentSetStatus("等你回答");
+            return;
+          }
+          if (ev.type === "plan_failed") {
+            agentSetStatus("规划失败：" + (ev.problems || []).join("；"), "bad");
+            return;
+          }
+          if (ev.type === "run_done") {
+            if (ev.awaiting_user) { agentSetStatus("等你回答"); return; }
+            if (ev.awaiting_confirmation) { agentSetStatus(`等你确认 ${ev.preview_count || 0} 个写操作`, "warn"); return; }
+            if (ev.ok) {
+              agentSetStatus(`完成 · 证据 ${ev.evidence_count} 条 · ${ev.cost_ms} ms${ev.replan_count ? ` · 重规划 ${ev.replan_count} 次` : ""}`, "ok");
+            } else {
+              agentSetStatus(`未通过：${ev.cause || "未知原因"} · ${ev.cost_ms} ms`, "bad");
+            }
+          }
+        },
+      });
+    } catch (e) {
+      if (e && e.name === "AbortError") agentSetStatus("已停止", "warn");
+      else agentSetStatus("请求失败：" + (e && e.message ? e.message : e), "bad");
+    } finally {
+      setBusy(false);
+      agentAbort = null;
+      loadHistory();
+    }
+  };
+
+  // 最近运行：只显示状态（通过/未通过、几步、多久），**不显示文案内容** ——
+  // 记忆库里本来就没存产出，这里也不该从别处再拼一份出来。
+  const histBox = $("#agentHistory");
+  const loadHistory = async () => {
+    if (!histBox) return;
+    try {
+      const d = await getAgentHistory(5);
+      histBox.textContent = "";
+      if (!d || !Array.isArray(d.runs) || !d.runs.length) return;
+      const cap = document.createElement("div");
+      cap.className = "hint";
+      cap.textContent = d.readonly ? "只读演示版不记录运行历史" : "最近运行（只存状态，不存文案内容）";
+      histBox.appendChild(cap);
+      for (const r of d.runs) {
+        const line = document.createElement("div");
+        line.className = "agenthist-row";
+        const t = document.createElement("span"); t.className = "t";
+        const dt = new Date(r.ts);
+        t.textContent = Number.isNaN(dt.getTime())
+          ? "—"
+          : `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
+        const g = document.createElement("span"); g.className = "g"; g.textContent = r.goal || "（无任务描述）";
+        const s = document.createElement("span"); s.className = "s" + (r.ok ? " ok" : "");
+        s.textContent = r.ok ? `通过 · ${(r.steps || []).length} 步` : `未通过 · ${r.cause || "未知"}`;
+        line.title = `${r.plan_source || ""} · ${r.cost_ms || 0} ms`;
+        line.append(t, g, s);
+        histBox.appendChild(line);
+      }
+    } catch {
+      // 历史拿不到不该影响跑任务；这条卡本来就不是主流程。
+      histBox.textContent = "";
+    }
+  };
+  loadHistory();
+
+  runBtn.addEventListener("click", () => start(null));
+  stopBtn.addEventListener("click", () => { if (agentAbort) agentAbort.abort(); });
+  goalEl.addEventListener("keydown", (e) => {
+    // 回车即运行：这块是诊断面板，不是聊天框，不需要换行。
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); start(null); }
+  });
+}
+
+/** 探活回来之后调用：只读演示版把 Agent 输入与按钮锁掉，并说明原因。 */
+function agentReflectReadonly() {
+  const runBtn = $("#btnAgentRun");
+  const goalEl = $("#agentGoal");
+  if (!runBtn) return;
+  const ro = S.probe?.capabilities?.readonly === true;
+  runBtn.disabled = ro;
+  if (goalEl) goalEl.disabled = ro;
+  if (ro) agentSetStatus("线上演示只读：Agent 运行只在本机可用", "warn");
 }
 
 function bindSettings() {

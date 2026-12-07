@@ -73,9 +73,9 @@ footer.end{margin-top:64px;padding-top:18px;border-top:1px solid var(--line);fon
   <p style="margin:0;color:var(--ink-3);font-size:13.5px">这份文档可以直接转发给同事或客户，不需要安装任何环境。</p>
 </header>
 <h1>跨境 Listing 质检工作台 · 功能详细介绍</h1>
-<blockquote>面向使用者的说明书。不需要懂代码，也不要求会写提示词。<br>版本：1.0.0 ｜ 更新：2026-11-06 ｜ 适配：桌面版 Chrome / Edge</blockquote>
+<blockquote>面向使用者的说明书。不需要懂代码，也不要求会写提示词。<br>版本：1.0.0 ｜ 更新：2026-12-07 ｜ 适配：桌面版 Chrome / Edge</blockquote>
 <hr>
-<nav class="toc"><a href="#sec-2">一、这是什么</a><a href="#sec-3">二、三分钟上手</a><a href="#sec-6">三、界面总览</a><a href="#sec-7">四、创作台：把一句话变成可用的图片 Prompt</a><a href="#sec-16">五、模板库：25 个场景，按需挑</a><a href="#sec-17">六、图片库：生成结果都在本机</a><a href="#sec-18">七、文案与质检：一个 Listing 从写到查</a><a href="#sec-29">八、数据采集：把亚马逊页面变成结构化数据</a><a href="#sec-33">九、本周词库：每周抓来的词，怎么用</a><a href="#sec-39">十、本地产物：刷新不丢的历史记录</a><a href="#sec-41">十一、设置与诊断</a><a href="#sec-46">十二、配置项速查</a><a href="#sec-47">十三、常见问题</a><a href="#sec-48">十四、已知限制（先说清楚）</a><a href="#sec-49">十五、接进你自己的 AI 助手（MCP）</a><a href="#sec-55">十六、外部数据源：接上卖家精灵这类服务</a><a href="#sec-61">十七、三种用法建议</a><a href="#sec-65">十八、健康分 / 评论分析 / 成图体检 / 历史快照</a><a href="#sec-71">十九、A+ 骨架 / 批量质检 / 第三方词表</a><a href="#sec-76">二十、术语表</a><a href="#sec-77">附：版本与验证</a></nav><h2 id="sec-2">一、这是什么</h2>
+<nav class="toc"><a href="#sec-2">一、这是什么</a><a href="#sec-3">二、三分钟上手</a><a href="#sec-6">三、界面总览</a><a href="#sec-7">四、创作台：把一句话变成可用的图片 Prompt</a><a href="#sec-16">五、模板库：25 个场景，按需挑</a><a href="#sec-17">六、我的产出（1）图片：生成结果都在本机</a><a href="#sec-18">七、文案与质检：一个 Listing 从写到查</a><a href="#sec-29">八、数据采集：把亚马逊页面变成结构化数据</a><a href="#sec-33">九、词库：每周抓来的词，怎么用</a><a href="#sec-39">十、我的产出（2）记录：刷新不丢的历史记录</a><a href="#sec-41">十一、设置与诊断</a><a href="#sec-46">十二、配置项速查</a><a href="#sec-47">十三、常见问题</a><a href="#sec-48">十四、已知限制（先说清楚）</a><a href="#sec-49">十五、接进你自己的 AI 助手（MCP）</a><a href="#sec-55">十六、外部数据源：接上卖家精灵这类服务</a><a href="#sec-61">十七、三种用法建议</a><a href="#sec-65">十八、健康分 / 评论分析 / 成图体检 / 历史快照</a><a href="#sec-72">十九、A+ 骨架 / 批量质检 / 第三方词表</a><a href="#sec-77">二十、Agent 编排：把一句话拆成几步，并告诉你每步成没成</a><a href="#sec-83">二十一、术语表</a><a href="#sec-84">附：版本与验证</a></nav><h2 id="sec-2">一、这是什么</h2>
 <p>一句话：<strong>把跨境 Listing 的两件苦活——配图与文案——从&quot;凭感觉&quot;变成&quot;有规则、可检查&quot;。</strong></p>
 <p>它解决三个具体问题：</p>
 <div class="tblwrap"><table><thead><tr><th>问题</th><th>常见做法</th><th>这个工作台的做法</th></tr></thead><tbody><tr><td>配图不知道怎么写 Prompt</td><td>抄别人的提示词，出来的图看着像但卖不动</td><td>先判断&quot;这是什么产品、想解决什么&quot;，再从 25 个场景模板里选一个，套上固定的视觉规则，生成一段可直接用的 Prompt</td></tr><tr><td>Listing 写完不知道合不合规</td><td>发上去被改、被压搜索，事后才发现</td><td>28 条规则逐条机械判定，每条都附&quot;为什么定这条&quot;和&quot;口径来源&quot;</td></tr><tr><td>不知道竞品在打什么词</td><td>靠猜，或者买付费工具</td><td>抓公开榜单 → 本地算关键词权重 → 生成文案提示词；也可以直接粘贴竞品文案做覆盖度对比</td></tr></tbody></table></div>
@@ -101,8 +101,9 @@ node server.mjs</code></pre>
 <p><strong>想真出图</strong>：把项目里的 <code>.env.example</code> 复制一份改名 <code>.env.local</code>，填上你的图片 API 地址与密钥（见<a href="#十二配置项速查">第十二节</a>），然后重启 <code>node server.mjs</code>。</p>
 <hr>
 <h2 id="sec-6">三、界面总览</h2>
-<p>左侧导航一共 8 个视图，按&quot;做图 → 写字 → 取数 → 存东西&quot;的顺序排列：</p>
-<div class="tblwrap"><table><thead><tr><th>视图</th><th>一句话作用</th><th>什么时候用</th></tr></thead><tbody><tr><td><strong>创作台</strong></td><td>对话式生成图片 Prompt，或直接出图</td><td>要给产品配图时</td></tr><tr><td><strong>模板库</strong></td><td>浏览 25 个场景模板，查看每个模板的构图口径</td><td>想知道&quot;这种图该长什么样&quot;时</td></tr><tr><td><strong>图片库</strong></td><td>列出本机生成的所有图片，可单张下载或打包</td><td>出完图要拿走时</td></tr><tr><td><strong>文案与质检</strong></td><td>写 Listing、挖关键词、跑 28 条规则、查 Rufus 准入</td><td>上架前</td></tr><tr><td><strong>数据采集</strong></td><td>用书签脚本或粘贴，把亚马逊页面变成结构化数据</td><td>要分析竞品时</td></tr><tr><td><strong>本周词库</strong></td><td>每周抓来的词：四格体检 + 可搜可排序的词表</td><td>想找词、想确认词库新不新时</td></tr><tr><td><strong>本地产物</strong></td><td>历史记录，可导出 / 导入 JSON</td><td>换电脑、备份时</td></tr><tr><td><strong>设置与诊断</strong></td><td>服务探活、密钥配置、健康检查</td><td>第一次用、出问题时</td></tr></tbody></table></div>
+<p>左侧导航收敛成 <strong>5 个视图</strong>（5 个一级入口），按&quot;做图 → 写字 → 取数 / 存东西 → 配置&quot;排列：</p>
+<div class="tblwrap"><table><thead><tr><th>窗口</th><th>承载什么</th><th>什么时候用</th></tr></thead><tbody><tr><td><strong>创作台</strong></td><td>对话出 Prompt / 出图 + <strong>右侧模板面板</strong>（25 个模板，可搜可看，临时固定下一条）</td><td>要给产品配图时</td></tr><tr><td><strong>Listing 工作台</strong></td><td><strong>① 素材</strong>（书签脚本 / 粘贴 / VOC / ASIN 历史，默认收起）→ 产品与语料 → 文案编辑 → 健康分 + 体检 → Rufus / 竞品 / A+ / 批量（页脚抽屉）</td><td>上架前，从取素材到改完文案一次做完</td></tr><tr><td><strong>词库</strong></td><td>每周抓来的词：四格体检 + 可搜可排序的词表 + 6 个折叠扩展</td><td>想找词、想确认词库新不新时</td></tr><tr><td><strong>我的产出</strong></td><td>两个 tab：<strong>图片</strong>（本机 <code>data/gen/</code>）/ <strong>记录</strong>（浏览器 IndexedDB，可导出 JSON）</td><td>出完图要拿走、换电脑备份时</td></tr><tr><td><strong>设置与诊断</strong></td><td>服务探活、密钥配置、Agent 运行轨迹、健康检查</td><td>第一次用、出问题时</td></tr></tbody></table></div>
+<p><strong>为什么合并</strong>：模板是&quot;做图时的参考&quot;，不该单独占一个入口；采集是&quot;写文案的上游&quot;，抓完就要填进产品框；图片与记录都是&quot;我做出来的东西&quot;，只是存在磁盘还是浏览器里。合并后一级入口从 8 个降到 5 个，跨页跳转少 4 处，原来的地址（<code>#templates</code> / <code>#capture</code> / <code>#library</code> / <code>#vault</code>）仍然可用，会自动落到对应窗口与面板。</p>
 <p>界面只有浅色主题，所有图标是内联矢量图（没有 emoji 图标，避免不同系统显示不一致）。</p>
 <hr>
 <h2 id="sec-7">四、创作台：把一句话变成可用的图片 Prompt</h2>
@@ -121,6 +122,7 @@ node server.mjs</code></pre>
 <p>所以如果结果不对，通常改一句描述就能换到另一个模板——对话里会列出并列候选，可以据此调整措辞。</p>
 <h3 id="sec-11">4.4 两种产出：Prompt 还是真图</h3>
 <div class="tblwrap"><table><thead><tr><th>情况</th><th>你会得到</th><th>说明</th></tr></thead><tbody><tr><td>没配图片 API</td><td>一段完整 Prompt</td><td>复制到任何生图工具（Midjourney、即梦、SD 等）都能用</td></tr><tr><td>配了图片 API</td><td>Prompt + 真实图片</td><td>图片存到本机 <code>data/gen/</code>，同时出现在「图片库」</td></tr><tr><td>上传了参考图</td><td>图生图 Prompt 或图生图结果</td><td>系统会先分析参考图；分析失败会<strong>明确告诉你&quot;未参考原图&quot;</strong>，不会假装用了</td></tr></tbody></table></div>
+<blockquote>⚠️ <strong>「图生图」有一道前置条件，必须说清楚</strong>：能不能真的把参考图交给生图模型，<strong>取决于你的图片接口收不收图片输入</strong>。<br>有些接口（例如智谱的 <code>/images/generations</code>）<strong>请求体里根本没有图片字段</strong>，只收文本 —— 这种接口下，<br>就算你上传了图、界面显示&quot;成功&quot;，模型其实<strong>从没见过那张图</strong>。<br><br>所以本项目默认按「上游不收图」处理：<strong>不发图片、Prompt 里不写&quot;参考图是唯一事实源&quot;，并在聊天里直说&quot;生成结果不会保持原产品外观&quot;</strong>。<br>如果你的接口确实支持图片输入，在 <code>.env.local</code> 里把字段名填进 <code>IMG_IMG2IMG_FIELD</code>（如 <code>image_urls</code>），才会真的把图发出去。<br>模板详情页的「支持参考图」一列也会跟着变 —— 上游不支持时，那一列会直接显示<strong>否</strong>，而不是逐个模板给你看&quot;支持&quot;。</blockquote>
 <h3 id="sec-12">4.5 画幅怎么指定</h3>
 <p>直接写比例即可，支持 9 种：</p>
 <div class="tblwrap"><table><thead><tr><th>比例</th><th>像素</th><th>适合</th></tr></thead><tbody><tr><td>1:1</td><td>1024×1024</td><td>平台主图、社媒方图</td></tr><tr><td>4:3</td><td>1024×768</td><td>横版展示</td></tr><tr><td>3:4</td><td>768×1024</td><td>竖版展示</td></tr><tr><td>3:2</td><td>1536×1024</td><td>横版海报</td></tr><tr><td>2:3</td><td>1024×1536</td><td>详情页长图</td></tr><tr><td>16:9</td><td>1536×864</td><td>Banner、横屏</td></tr><tr><td>9:16</td><td>864×1536</td><td>抖音 / 小红书 / Story</td></tr><tr><td>4:5</td><td>819×1024</td><td>Instagram 竖图</td></tr><tr><td>5:4</td><td>1024×819</td><td>横版方图</td></tr></tbody></table></div>
@@ -149,19 +151,22 @@ node server.mjs</code></pre>
 <ul><li><strong>一次说清一个需求</strong>。一句话里塞三个场景，系统只会选一个模板。</li><li><strong>产品名要具体</strong>。&quot;杯子&quot;不如&quot;350ml 双层不锈钢马克杯&quot;，后者能匹配到更准的模板与构图。</li><li><strong>不要指望它替你写卖点</strong>。它负责构图与视觉规则，卖点来自你对产品的了解。</li><li>输入框旁的「＋」是随机示例，不知道怎么写时可以先点一下看格式。</li><li>停止按钮只中断当前这一轮，已生成的结果不会丢。</li></ul>
 <hr>
 <h2 id="sec-16">五、模板库：25 个场景，按需挑</h2>
+<blockquote>位置：<strong>创作台右侧的「场景模板」面板</strong>（窄屏点顶栏「模板」展开）。不再是一个独立视图。</blockquote>
 <p>「模板库」列出全部 25 个模板。点开任意一个，可以看到它的构图口径、适用品类、示例，以及&quot;用这个模板出一段 Prompt&quot;。</p>
 <div class="tblwrap"><table><thead><tr><th>#</th><th>模板</th><th>典型用途</th></tr></thead><tbody><tr><td>01</td><td>白底 / 纯色底产品主图</td><td>平台首图、SKU 主图</td></tr><tr><td>02</td><td>场景化生活图</td><td>让产品出现在真实使用环境里</td></tr><tr><td>03</td><td>平铺图</td><td>服饰、配件、套装俯拍</td></tr><tr><td>04</td><td>细节微距图</td><td>材质、工艺、接口特写</td></tr><tr><td>05</td><td>促销海报 / Banner</td><td>活动、折扣、节日</td></tr><tr><td>06</td><td>社交媒体素材</td><td>信息流、方图、短图文</td></tr><tr><td>07</td><td>UGC 风格 / 买家秀</td><td>真实感、口碑感</td></tr><tr><td>08</td><td>模特展示图</td><td>服饰、配饰上身</td></tr><tr><td>09</td><td>使用前后对比图</td><td>清洁、修复、效果类产品</td></tr><tr><td>10</td><td>包装设计展示</td><td>礼盒、开箱</td></tr><tr><td>11</td><td>信息图 / A+ Content</td><td>详情页图文、卖点拆解</td></tr><tr><td>12</td><td>创意概念广告图</td><td>品牌向、视觉冲击</td></tr><tr><td>13</td><td>尺寸规格 + 使用步骤图</td><td>家具、器材、安装类</td></tr><tr><td>14</td><td>多产品套装 / 组合展示</td><td>套装、搭配购</td></tr><tr><td>15</td><td>电商直播间场景</td><td>直播背景、氛围图</td></tr><tr><td>16</td><td>虚拟试穿 / 产品融入场景</td><td>家居、穿戴类</td></tr><tr><td>17</td><td>技术拆解 / 爆炸图</td><td>数码、结构类</td></tr><tr><td>18</td><td>隐形模特</td><td>服饰（不露人，保留版型）</td></tr><tr><td>19</td><td>产品多角度网格</td><td>一张图看全六面</td></tr><tr><td>20</td><td>杂志大片 / 封面</td><td>品牌调性</td></tr><tr><td>21</td><td>季节主题网格</td><td>节日、季节性营销</td></tr><tr><td>22</td><td>奢华氛围渲染</td><td>高客单、礼赠</td></tr><tr><td>23</td><td>设备界面模型</td><td>软件、App、数码</td></tr><tr><td>24</td><td>店铺门面 / 空间摄影</td><td>线下店、展厅</td></tr><tr><td>25</td><td>运动 / 健身广告</td><td>运动品类、动感场景</td></tr></tbody></table></div>
 <p><strong>手动选模板的正确理解</strong>：在模板库里点「用这个模板」，<strong>只对你下一条消息生效</strong>。发完即恢复自动匹配——这是刻意的，避免你很久以前点过一次，之后每条消息都静默沿用。</p>
 <hr>
-<h2 id="sec-17">六、图片库：生成结果都在本机</h2>
+<h2 id="sec-17">六、我的产出（1）图片：生成结果都在本机</h2>
+<blockquote>位置：<strong>我的产出 → 图片 · 本机文件</strong>。</blockquote>
 <ul><li>列出的是<strong>本机磁盘上的真实文件</strong>（<code>data/gen/</code>），关掉浏览器也还在；</li><li>支持单张下载、删除，以及一键复制全部路径；</li><li>顶部有<strong>按文件名过滤</strong>的搜索框：边打边筛，纯前端过滤、不重新请求；筛不到时给「清空筛选」的出路（图片没有被筛掉，只是没匹配上）；</li><li>「复制全部路径」跟随当前筛选——筛出 5 张，复制的就是这 5 条；</li><li>「打包下载全部」会打成一个 zip：上限 65535 个文件 / 4 GB，超出会直接报错（不会产出一个坏包）。注意 zip 始终打包 <code>data/gen/</code> <strong>全部</strong>文件，不受搜索框影响（界面上会提示这一点）。</li></ul>
 <blockquote>图片不会上传到任何服务器。你在「图片库」看到的，就是你电脑里的文件。<br>⚠️ 删除是<strong>直接删本机文件、不进回收站</strong>，确认框会明确提示，删了无法恢复。</blockquote>
 <blockquote>⚠️ 如果在界面上看到&quot;本地服务没在跑&quot;，图片并没有丢——启动服务后点「刷新列表」即可。</blockquote>
 <hr>
 <h2 id="sec-18">七、文案与质检：一个 Listing 从写到查</h2>
-<p>这个视图现在是<strong>两栏 + 五个抽屉</strong>，不再是七张卡平铺：</p>
-<ul><li><strong>左栏「产品与语料」</strong>＝ 原 ① 产品输入 + ② 关键词挖掘（合并成一张卡的三段：我的产品 / 竞品在说什么 / 取词）</li><li><strong>右栏「文案编辑」</strong>＝ 原 ④ 可编辑字段（五个字段做成 tab）+ ⑤ 质检结果（同一张卡的下半部）</li><li><strong>页头</strong>＝ 原 ③ 生成草稿的两个动作（生成草稿 / 生成并质检），随时可点，不再占一整张卡</li><li><strong>页脚五个抽屉（默认收起）</strong>＝ ⑥ Rufus 准入检查 / ⑦ 竞品榜单抓取 / ⑧ A+ 模块骨架 / ⑨ 批量质检 / 平台限制与规则集</li></ul>
-<p>推荐路径：<strong>填资料 → 取词 → 改文案 → 跑质检</strong>；Rufus 与竞品抓取按需展开。</p>
+<p>这个视图顶部有<strong>三个工作模式</strong>，一次只走一条路径，不再是七张卡平铺：</p>
+<ul><li><strong>① 素材中心</strong>：产品与语料卡（原 ① 产品输入 + ② 关键词挖掘）+ 页面抓取 / 粘贴解析 / VOC / 历史 + 竞品关键词抽屉 + 关键词 CSV 导入与清空草稿</li><li><strong>② 文案编辑</strong>：五个字段 tab + 计数条 + 体检结果；「重新质检」和各导出按钮都在这一模式，「生成草稿（不质检）」在「更多」里</li><li><strong>③ 进阶与规则</strong>：Rufus 准入检查 / A+ 模块骨架 / 批量质检 / 平台限制与规则集（默认收起的抽屉）</li></ul>
+<p>页头只留一个主按钮「生成并质检」，点了先切到文案模式，再写草稿、跑质检。这是<strong>视图内子状态</strong>，不新增一级页面，旧链接 <code>#capture</code> 仍落到素材中心并展开抽屉。</p>
+<p>推荐路径：<strong>① 素材中心填资料与取词 → ② 文案编辑改稿与质检 → ③ 进阶与规则按需查</strong>。</p>
 <h3 id="sec-19">7.1 ① 产品输入（左栏 · 我的产品）</h3>
 <div class="tblwrap"><table><thead><tr><th>字段</th><th>填什么</th><th>注意</th></tr></thead><tbody><tr><td>品牌 Brand</td><td>你的品牌名</td><td>后台搜索词里会排除它，避免浪费额度</td></tr><tr><td>产品名 / 核心词</td><td>例：Ceramic Coffee Mug</td><td>越具体越好</td></tr><tr><td>核心关键词</td><td>你最主要的那一个搜索词</td><td>用于检查它有没有被放在标题前部</td></tr><tr><td>主要卖点</td><td>每行一条，最多取 5 条</td><td>一条一个利益点，不要写成一段话</td></tr><tr><td>规格 / 数量 / 适用人群</td><td>350ml、2、daily commuters</td><td>数量会自动补成 <code>Pack of 2</code></td></tr><tr><td>类目口径</td><td>普通 / media</td><td><strong>决定标题上限</strong>，见下</td></tr></tbody></table></div>
 <blockquote>🔴 <strong>类目口径是显式开关，不是让程序猜</strong>。猜错会把一个超限标题报成&quot;通过&quot;，这比不检查更糟。</blockquote>
@@ -176,8 +181,8 @@ node server.mjs</code></pre>
 <p>「多竞品对比」会按&quot;几个竞品用到这个词&quot;分成两类：<strong>全类目共识词</strong>（几乎人人都在打，必须覆盖）与<strong>差异化词 / 品牌词</strong>（少数人在打，是机会或必须避开）。</p>
 <p>还有一块是<strong>每周词库</strong>：点「载入本周词库」，读的是定时任务每周抓好的快照（词根 → 真实搜索建议词 + 榜单 ASIN）。<br>它先给你一张<strong>体检卡</strong>，而不是直接甩一堆数字：这份数据新不新（新鲜 / 偏旧 / 过期 / 没有，四档）、<br>站点有没有实测过、价格字段全不全、上次采集成没成、有没有被截断 —— <strong>任何一条不理想都会单独写一行，并说明该怎么办</strong>。<br>下面是三个排序（词根命中 / 新词优先 / 字母序），再下面是「把前 30 个词填入关键词框」。</p>
 <blockquote>为什么非要把&quot;不新 / 不全&quot;写在脸上：数据看着漂亮但其实是三周前的，比没有数据更危险 ——<br>你会拿它去下判断。所以这一块刻意做成&quot;先说哪里有毛病，再说有哪些词&quot;。</blockquote>
-<h3 id="sec-21">7.3 ③ 生成草稿（页头两个按钮）</h3>
-<p>点「生成草稿」，按规则填出一份结构合规的 Listing。</p>
+<h3 id="sec-21">7.3 ③ 生成草稿（页头主按钮 + 更多里的次级按钮）</h3>
+<p>点页头「生成并质检」或「更多 ▾ → 生成草稿（不质检）」，按规则填出一份结构合规的 Listing。两者都会把你带到文案模式。</p>
 <blockquote>⚠️ 这是<strong>填空式草稿</strong>，不是文案创作。它的价值是省掉从零排版的时间：字段齐全、不超限、硬规则全过。<strong>措辞必须人工改写</strong>——直接发布会有浓浓的模板味。</blockquote>
 <p>「生成并质检」= 生成后立刻跑一遍 28 条规则。</p>
 <h3 id="sec-22">7.4 ④ 可编辑字段（右栏 · 五个 tab）</h3>
@@ -244,7 +249,7 @@ node server.mjs</code></pre>
 <ul><li>服务端直抓会被反爬与 TLS 指纹拦住，成功率低且不稳定；</li><li>即使用代理抓到了，返回的价格 / 评论数也未必等于用户实际看到的（地区、登录态、AB 实验都会影响）；</li><li>出错时最糟的是&quot;看起来成功了，数据其实是错的&quot;。</li></ul>
 <p>所以竞品数据走<strong>用户侧采集</strong>：你看到什么，就抓什么。</p>
 <hr>
-<h2 id="sec-33">九、本周词库：每周抓来的词，怎么用</h2>
+<h2 id="sec-33">九、词库：每周抓来的词，怎么用</h2>
 <p>侧栏 <strong>Listing → 本周词库</strong>。它是独立一页，只干一件事：<strong>告诉你这份词库新不新、全不全、有哪些词</strong>。</p>
 <h3 id="sec-34">9.1 页面只有三块</h3>
 <div class="tblwrap"><table><thead><tr><th>区块</th><th>内容</th><th>什么时候看它</th></tr></thead><tbody><tr><td>四格体检</td><td>条词 / ASIN / 本周新增 / 采集日期（带&quot;几天前&quot;）</td><td>进来先看这四格。日期不是本周，下面所有结论都要打折扣</td></tr><tr><td>筛选行</td><td>搜词面（部分匹配）+ 三种排序（词根命中 / 本周新词 / 字母序）</td><td>找某个词，或只看这周冒出来的</td></tr><tr><td>词表</td><td>词面 / 词根命中数 / 状态 / 来源词根</td><td>挑词</td></tr></tbody></table></div>
@@ -264,7 +269,8 @@ node server.mjs</code></pre>
 <p>新增的能力全放在这一页的<strong>折叠区</strong>里，不另开视图，也不往首屏塞卡片。想用再点开。</p>
 <div class="tblwrap"><table><thead><tr><th>折叠区</th><th>解决什么</th><th>没有数据时怎么办</th></tr></thead><tbody><tr><td><strong>用本周词库做覆盖度体检</strong></td><td>原来「送进文案页」只把词填进框，不判断。现在直接算：本周热词里，我的 Listing <strong>一个字都没提的有几个</strong>，每条还标出是哪个词根带出来的</td><td>没写 Listing 就说「先去写 Listing」，不给 0</td></tr><tr><td><strong>本周 vs 上周</strong></td><td>两列并排：新进 / 回归 / 掉出的词。回归词单独算，不混进「新增」里糊弄人</td><td>只有一份快照时明说「暂时没法对比」</td></tr><tr><td><strong>ASIN 榜单变动</strong></td><td>「本周新进榜单 7 个、掉出 5 个、名次动了哪几个」。三个集合互不重叠</td><td>没有历史投影就说「暂无」，不编 0</td></tr><tr><td><strong>词根管理</strong></td><td>194 个词根以前写死在源码里，改一个要动 JS。现在 <code>data/keywords/roots.json</code> 就是运营可改的覆盖层：加、删、改名都在页面上，并反馈「这个词根本周带出多少词」「连续 0 命中，建议替换」</td><td>覆盖层读坏了会<strong>退回基线并说明</strong>，不中断采集；非法词根会列进「被拒」并给理由，不静默</td></tr><tr><td><strong>导出 CSV</strong></td><td>词表 / ASIN 两个导出，带 UTF-8 BOM，Excel 直接打开不乱码；字段里有逗号、引号、换行都按 RFC 4180 正确转义</td><td>没有快照时导出的是<strong>只有表头的空表</strong>，不是一份假数据</td></tr></tbody></table></div>
 <p>还有一处小改动：站点下拉里，除了 US 以外的站点都标 <strong>○ 未实测</strong>，选中时会提醒「类目映射可能不准，仅 US 经过实测」。<br>这是「可见但不承诺」—— 数据结构已经按一站一文件留好，将来开站是一个参数的事，但<strong>现在不假装跑过八站</strong>。</p>
-<h2 id="sec-39">十、本地产物：刷新不丢的历史记录</h2>
+<h2 id="sec-39">十、我的产出（2）记录：刷新不丢的历史记录</h2>
+<blockquote>位置：<strong>我的产出 → 记录 · 浏览器 IndexedDB</strong>。</blockquote>
 <p>四类产物自动留档在浏览器的 IndexedDB 里：</p>
 <div class="tblwrap"><table><thead><tr><th>类型</th><th>内容</th></tr></thead><tbody><tr><td>采集</td><td>从亚马逊抓到的商品数据</td></tr><tr><td>图像方案</td><td>整套 Prompt 规划与简报</td></tr><tr><td>Listing</td><td>文案 + 质检报告</td></tr><tr><td>覆盖度</td><td>关键词覆盖分析结果</td></tr></tbody></table></div>
 <ul><li>每类最多保留 60 条，超出淘汰最旧的；</li><li>单条内容有大小上限，超大文本会被裁剪并标注；</li><li>可以「导出全部（JSON）」备份，换电脑后「导入 JSON」恢复；</li><li>「清空全部」会要求确认，清空后不可恢复。</li></ul>
@@ -285,6 +291,11 @@ node server.mjs</code></pre>
 <p>填 apimart 域名会自动判为异步；也可以手动选 <code>sync</code> / <code>async</code>。异步模式的「分辨率档位」支持 1k / 2k / 4k（4K 仅部分比例支持）。</p>
 <p><strong>「测试连接」按钮</strong>（图片 API 与对话模型两张卡各一个）：填完不用先保存，直接点就能验。</p>
 <ul><li>它只请求一次 <code>{接口地址}/models</code> —— 这是 OpenAI 兼容网关的<strong>免费端点</strong>，不生成图片、不消耗额度；</li><li>结果分三档，不压成「成功 / 失败」：<strong>绿</strong> = 通了且密钥被验证（还会核对配的模型在不在清单里）；<strong>黄</strong> = 端点可达，但对方不提供 <code>/models</code>，密钥<strong>没被验证过</strong>；<strong>红</strong> = 真没通（会区分「连不上」和「密钥不被接受」）；</li><li>测试不发对话、不写任何配置，可以放心点。</li></ul>
+<p><strong>关于「图生图」：先确认你的接口收不收图</strong></p>
+<p>这一点踩过坑，写在这里省得你再踩：<strong>OpenAI 兼容 ≠ 支持图片输入</strong>。很多接口的 <code>/images/generations</code><br>请求体只有 <code>model / prompt / size / quality</code> 这类字段，<strong>没有任何收图片的位置</strong> —— 你多发一个 <code>image_urls</code>，<br>对方不会报错，只会<strong>静默忽略</strong>。结果就是：界面显示图生图成功，出来的图跟你的产品毫无关系。</p>
+<p>本项目的处理方式是<strong>不猜</strong>：</p>
+<div class="tblwrap"><table><thead><tr><th><code>IMG_IMG2IMG_FIELD</code></th><th>行为</th></tr></thead><tbody><tr><td>留空（默认）</td><td>按「上游不收图」处理：<strong>不发送图片</strong>、Prompt 不写&quot;参考图是唯一事实源&quot;、聊天里明确告诉你&quot;生成结果不会保持原产品外观&quot;</td></tr><tr><td>填了字段名</td><td>才把参考图按该字段发出去（<code>image_urls</code> 会包成数组，其他字段名按字符串发）</td></tr></tbody></table></div>
+<p>所以：<strong>先用你的接口文档确认有没有图片输入字段，再决定填不填。</strong> 不确认就留空 —— 留空至少不会骗你。</p>
 <h3 id="sec-44">11.3 对话 / 识图模型（可选）</h3>
 <p>不填也能用：模板匹配、Prompt 组装、Listing 质检、关键词全都是本地代码。只有「AI 润色主体描述」需要它，且默认关闭。</p>
 <h3 id="sec-45">11.4 密钥放哪</h3>
@@ -294,7 +305,7 @@ node server.mjs</code></pre>
 <hr>
 <h2 id="sec-46">十二、配置项速查</h2>
 <p>把 <code>.env.example</code> 复制成 <code>.env.local</code> 后按需填写。全部留空也能启动。</p>
-<div class="tblwrap"><table><thead><tr><th>键</th><th>作用</th><th>默认</th></tr></thead><tbody><tr><td><code>IMG_BASE_URL</code></td><td>图片接口地址</td><td>空</td></tr><tr><td><code>IMG_MODEL</code></td><td>图片模型名</td><td><code>gpt-image-2</code></td></tr><tr><td><code>IMG_API_KEY</code></td><td>图片接口密钥</td><td>空（空 = 只出 Prompt）</td></tr><tr><td><code>IMG_API_MODE</code></td><td><code>auto</code> / <code>sync</code> / <code>async</code></td><td><code>auto</code></td></tr><tr><td><code>IMG_RESOLUTION</code></td><td>异步模式分辨率</td><td><code>2k</code></td></tr><tr><td><code>IMG_CHAT_MODEL</code></td><td>识图模型（图生图用）</td><td><code>agnes-2.0-flash</code></td></tr><tr><td><code>CHAT_BASE_URL</code> / <code>CHAT_MODEL</code> / <code>CHAT_API_KEY</code></td><td>可选，AI 润色用</td><td>空</td></tr><tr><td><code>PORT</code></td><td>服务端口</td><td><code>8787</code></td></tr><tr><td><code>HOST</code></td><td>监听地址</td><td><code>127.0.0.1</code>（只本机）</td></tr><tr><td><code>COMPETITOR_SCRAPE</code></td><td>设为 <code>0</code> 关闭榜单抓取</td><td>开启</td></tr><tr><td><code>LISTING_DATA</code></td><td>数据目录</td><td>项目内 <code>data/</code></td></tr><tr><td><code>PUBLIC_HOSTS</code></td><td>对外部署时的域名白名单</td><td>空</td></tr><tr><td><code>LISTING_NO_KEY_WRITE</code></td><td>设为 <code>1</code> 禁止写密钥</td><td>空</td></tr></tbody></table></div>
+<div class="tblwrap"><table><thead><tr><th>键</th><th>作用</th><th>默认</th></tr></thead><tbody><tr><td><code>IMG_BASE_URL</code></td><td>图片接口地址</td><td>空</td></tr><tr><td><code>IMG_MODEL</code></td><td>图片模型名</td><td><code>gpt-image-2</code></td></tr><tr><td><code>IMG_API_KEY</code></td><td>图片接口密钥</td><td>空（空 = 只出 Prompt）</td></tr><tr><td><code>IMG_API_MODE</code></td><td><code>auto</code> / <code>sync</code> / <code>async</code></td><td><code>auto</code></td></tr><tr><td><code>IMG_RESOLUTION</code></td><td>异步模式分辨率</td><td><code>2k</code></td></tr><tr><td><code>IMG_CHAT_MODEL</code></td><td>识图模型（图生图用）</td><td><code>agnes-2.0-flash</code></td></tr><tr><td><code>IMG_IMG2IMG_FIELD</code></td><td>上游接受图片输入的<strong>字段名</strong>（如 <code>image_urls</code>）。<strong>留空 = 上游不收图</strong>，不发图片并如实告知</td><td>空</td></tr><tr><td><code>UPSTREAM_RETRY</code></td><td>设为 <code>0</code> 关闭 429/503 的退避重试（自检用）</td><td>开启（重试 1 次）</td></tr><tr><td><code>CHAT_BASE_URL</code> / <code>CHAT_MODEL</code> / <code>CHAT_API_KEY</code></td><td>可选，AI 润色用</td><td>空</td></tr><tr><td><code>PORT</code></td><td>服务端口</td><td><code>8787</code></td></tr><tr><td><code>HOST</code></td><td>监听地址</td><td><code>127.0.0.1</code>（只本机）</td></tr><tr><td><code>COMPETITOR_SCRAPE</code></td><td>设为 <code>0</code> 关闭榜单抓取</td><td>开启</td></tr><tr><td><code>LISTING_DATA</code></td><td>数据目录</td><td>项目内 <code>data/</code></td></tr><tr><td><code>PUBLIC_HOSTS</code></td><td>对外部署时的域名白名单</td><td>空</td></tr><tr><td><code>LISTING_NO_KEY_WRITE</code></td><td>设为 <code>1</code> 禁止写密钥</td><td>空</td></tr></tbody></table></div>
 <hr>
 <h2 id="sec-47">十三、常见问题</h2>
 <p><strong>Q1：打开页面是空白 / 只有标题。</strong><br>多半是双击了 <code>index.html</code>。请用 <code>node server.mjs</code> 启动后访问 <code>http://127.0.0.1:8787/</code>。</p>
@@ -311,7 +322,7 @@ node server.mjs</code></pre>
 <p><strong>Q12：为什么没有搜索量 / 竞争度分数。</strong><br>真实搜索量来自付费数据源（Helium 10、Brand Analytics 等）。拿不到就编一个分数，会让决策建立在假数据上。本项目选择给覆盖矩阵与权重，并明确标注&quot;这不是搜索量&quot;。</p>
 <hr>
 <h2 id="sec-48">十四、已知限制（先说清楚）</h2>
-<ol><li><strong>中文部分能力有限</strong>：Rufus 规则里的单位识别对中文单位支持不完整；Listing 规则主要按英文平台口径设计。</li><li><strong>不做 OCR</strong>：图上的文字必须人工粘贴，系统不解析图片内容。</li><li><strong>不接付费数据</strong>：没有搜索量、没有竞品销量估算、没有广告花费分析。</li><li><strong>榜单抓取依赖页面结构</strong>：亚马逊改版会失效，届时需要更新选择器。</li><li><strong>模板数据是外部来源</strong>：25 个模板来自公开参考项目，本项目只消费不改写；模板本身的表达习惯未必适合所有品类。</li><li><strong>规则是启发式</strong>：28 条规则覆盖高频问题，不是平台审核的全部；P 档清零也不等于一定过审。</li><li><strong>浏览器存储有上限</strong>：产物每类 60 条，超出淘汰最旧；清站点数据会清空。</li><li><strong>没有多用户 / 权限 / 审计</strong>：定位是个人或小团队的单机工具。</li><li><strong>只在 Chromium 内核验证过</strong>：Chrome / Edge 可用；Safari 与 Firefox 未做端到端验证。</li><li><strong>界面上有少量&quot;多语言&quot;是提示词层面</strong>：生成的 Prompt 是英文（生图模型对英文更稳），不是界面多语言。</li><li><strong>语种支持是不对称的</strong>：词频与停用词支持中/英/德/法/西/意/荷/日 <strong>7 套</strong>；但<strong>利益词判据（C3）与 Prompt 输出只有中文、英文两套</strong>。日/德/法等语种的五点在质检里会被标成「跳过·未判定」——<strong>未判定不等于通过，也不等于不合格</strong>。另外：纯汉字的日文标题与中文无法区分（会按中文处理），德语复合词（<code>KaffeetassenSet</code>）不会被拆开。</li><li><strong>只读演示版不能写</strong>：线上那版把 6 条写路由关了（写配置、上传、生图、识图、对话模型、删图库），前端也会<strong>提前禁用</strong>按钮而不是等你点了才报 403。它只出 Prompt，不出图。</li><li><strong>资源上限是硬闸门</strong>：打包下载最多 <strong>300 个文件 / 单张 40MB / 合计 300MB</strong>；上传只认 PNG / JPEG / GIF / WebP 四种（按文件头魔数判断，不看你声明的类型）；竞品榜单一次最多抓 <strong>3 页</strong>。</li><li><strong>「主图禁 AI 生成」与「AI 图要打 XMP 标」标的是「待核实」</strong>：前者由亚马逊两条官方要求（主图须为摄影作品、图片须如实代表商品）合并推论得出，后者来自 IPTC / C2PA 行业规范，亚马逊是否强校验<strong>没有拿到官方原文</strong>。所以这两条在 Prompt 里写成&quot;交付前核对&quot;，不写成&quot;平台规定&quot;。</li><li><strong>MCP 那部分同样没有关键词数据</strong>：接进 AI 助手之后，判断能力和网页版<strong>完全一样</strong>（同一份代码），但搜索量、ABA 排行、关键词库依然没有。这不是没做完，是边界（数据要账号级 Token，不能随代码分发）。</li><li><strong>MCP 只在本机跑</strong>：它是本地子进程模型，没有网络端口，也就没有对外暴露面。<strong>不要</strong>把它挂到公网 HTTP 上给外部调用，那需要另加鉴权，本项目没做。</li></ol>
+<ol><li><strong>中文部分能力有限</strong>：Rufus 规则里的单位识别对中文单位支持不完整；Listing 规则主要按英文平台口径设计。</li><li><strong>不做 OCR</strong>：图上的文字必须人工粘贴，系统不解析图片内容。</li><li><strong>不接付费数据</strong>：没有搜索量、没有竞品销量估算、没有广告花费分析。</li><li><strong>榜单抓取依赖页面结构</strong>：亚马逊改版会失效，届时需要更新选择器。</li><li><strong>模板数据是外部来源</strong>：25 个模板来自公开参考项目，本项目只消费不改写；模板本身的表达习惯未必适合所有品类。</li><li><strong>规则是启发式</strong>：28 条规则覆盖高频问题，不是平台审核的全部；P 档清零也不等于一定过审。</li><li><strong>浏览器存储有上限</strong>：产物每类 60 条，超出淘汰最旧；清站点数据会清空。</li><li><strong>没有多用户 / 权限 / 审计</strong>：定位是个人或小团队的单机工具。</li><li><strong>只在 Chromium 内核验证过</strong>：Chrome / Edge 可用；Safari 与 Firefox 未做端到端验证。</li><li><strong>界面上有少量&quot;多语言&quot;是提示词层面</strong>：生成的 Prompt 是英文（生图模型对英文更稳），不是界面多语言。</li><li><strong>语种支持是不对称的</strong>：词频与停用词支持中/英/德/法/西/意/荷/日 <strong>7 套</strong>；但<strong>利益词判据（C3）与 Prompt 输出只有中文、英文两套</strong>。日/德/法等语种的五点在质检里会被标成「跳过·未判定」——<strong>未判定不等于通过，也不等于不合格</strong>。另外：纯汉字的日文标题与中文无法区分（会按中文处理），德语复合词（<code>KaffeetassenSet</code>）不会被拆开。</li><li><strong>只读演示版不能写</strong>：线上那版把 6 条写路由关了（写配置、上传、生图、识图、对话模型、删图库），前端也会<strong>提前禁用</strong>按钮而不是等你点了才报 403。它只出 Prompt，不出图。</li><li><strong>资源上限是硬闸门</strong>：打包下载最多 <strong>300 个文件 / 单张 40MB / 合计 300MB</strong>；上传只认 PNG / JPEG / GIF / WebP 四种（按文件头魔数判断，不看你声明的类型）；竞品榜单一次最多抓 <strong>3 页</strong>。</li><li><strong>「主图禁 AI 生成」与「AI 图要打 XMP 标」标的是「待核实」</strong>：前者由亚马逊两条官方要求（主图须为摄影作品、图片须如实代表商品）合并推论得出，后者来自 IPTC / C2PA 行业规范，亚马逊是否强校验<strong>没有拿到官方原文</strong>。所以这两条在 Prompt 里写成&quot;交付前核对&quot;，不写成&quot;平台规定&quot;。</li><li><strong>MCP 那部分同样没有关键词数据</strong>：接进 AI 助手之后，判断能力和网页版<strong>完全一样</strong>（同一份代码），但搜索量、ABA 排行、关键词库依然没有。这不是没做完，是边界（数据要账号级 Token，不能随代码分发）。</li><li><strong>MCP 只在本机跑</strong>：它是本地子进程模型，没有网络端口，也就没有对外暴露面。<strong>不要</strong>把它挂到公网 HTTP 上给外部调用，那需要另加鉴权，本项目没做。</li><li><strong>「图生图」默认不是真的图生图</strong>：能不能把参考图交给模型，取决于上游接口收不收图片输入。<strong>默认留空 = 不收</strong>，此时系统不发图、并明确告诉你「结果不会保持原产品外观」。这不是没做完，是<strong>不给做不到的事贴成功的标签</strong> —— 早期版本发了一个上游不认的字段，界面显示成功、模型其实没见过那张图，那比直接说不支持更坏。</li><li><strong>429 会退避重试一次</strong>：上游限流（429 / 503）时自动等 1.2 秒重试一次，语义是「没被受理」，不会重复扣费。真失败会返回 <code>502 + code:&quot;upstream&quot;</code> 并把上游原文带出来，不伪装成成功。自检里用 <code>UPSTREAM_RETRY=0</code> 关掉，好让「上游被调了几次」可数。</li></ol>
 <hr>
 <h2 id="sec-49">十五、接进你自己的 AI 助手（MCP）</h2>
 <p>这是给「不想开网页、想在自己常用的 AI 客户端里直接用」的人准备的。</p>
@@ -415,24 +426,30 @@ node tools/browser-selftest.mjs</code></pre>
 <p>图片库每张图多了「体检」按钮，也可以直接上传任意一张本地图。全部在浏览器里读像素，<strong>图片不上传</strong>。</p>
 <div class="tblwrap"><table><thead><tr><th>检查项</th><th>判据</th><th>说明</th></tr></thead><tbody><tr><td>背景接近纯白</td><td>8 个采样点，三通道 ≥250 且通道差 ≤5</td><td>有阴影/浅色背景时会低估</td></tr><tr><td>商品占画面</td><td>非白像素占比 ≥85%</td><td>背景不是纯白时这一项直接标&quot;未测&quot;</td></tr><tr><td>最长边</td><td>&lt;500 传不上去 / 500–999 可传无缩放 / ≥1000 可放大</td><td>按官方口径分三档</td></tr><tr><td>透明通道</td><td>有透明像素就警告</td><td>转 JPG 会变黑底</td></tr><tr><td>图内文字</td><td>边缘密度 &gt;8% 给<strong>线索</strong></td><td>不做 OCR，不下结论</td></tr><tr><td>格式 / 体积</td><td>JPEG/PNG/TIFF/GIF，≤10MB</td><td>WebP 主图不接受</td></tr></tbody></table></div>
 <p><strong>不判 Logo、不判侵权、不判类目禁图</strong>，这些得人自己看。</p>
-<h3 id="sec-69">18.4 历史快照与迷你趋势图（数据采集页）</h3>
+<h3 id="sec-69">18.3.1 出图后自动分流（可直用 / 待复核）</h3>
+<p>出图后不再只落一张原图：服务端会跑一遍<strong>铺白 → 主体裁切 → 2000×2000 居中 → 质检分流</strong>。</p>
+<div class="tblwrap"><table><thead><tr><th>步骤</th><th>做什么</th><th>谁来判断</th></tr></thead><tbody><tr><td>背景判定</td><td>8 点采样分四类：已纯白 / 整片浅灰 / 局部近白 / 需抠图</td><td><code>assets/image-audit.js</code> 的纯函数，Node 与浏览器同一份</td></tr><tr><td>像素处理</td><td>按判定结果铺白、按主体 bbox 裁切、留 8% 边距，使商品占幅约 90%</td><td><code>tools/postprocess_image.py</code> 只执行，不自己判断</td></tr><tr><td>水印关口</td><td>右下角大块中性灰命中就<strong>待复核</strong>；不检测成功也不擦除</td><td>同上纯函数；去水印必须走服务商免责声明流程</td></tr><tr><td>成图体检</td><td>复用 18.3 的四项判据复测成品</td><td>同一份纯函数</td></tr><tr><td>分流落盘</td><td>通过 → <code>ready-</code> 前缀；不通过 → <code>review-</code> 前缀，原因在生图回执里</td><td><code>server.mjs</code></td></tr></tbody></table></div>
+<p>图片库里带「可直用 / 待复核」标签。水印、复杂背景、白色商品被误铺白（占幅骤降）都会进待复核，<strong>不会静默当成可上传</strong>。</p>
+<p>要解锁&quot;无水印可直用&quot;：先在图片服务商后台签免责声明（智谱：个人中心 → 安全管理 → 去水印管理），再把 <code>.env.local</code> 的 <code>WATERMARK_HANDLED</code> 设为 <code>1</code>；请求会带 <code>watermark_enabled=false</code>。<code>POSTPROCESS=0</code> 可整体关闭后处理，关掉后所有图都进待复核。</p>
+<blockquote>依赖：后处理脚本需要本机 Python + Pillow + numpy（路径写在 <code>POSTPROCESS_PYTHON</code>）。依赖缺失时明确进待复核并写明原因，不装作已处理。</blockquote>
+<h3 id="sec-70">18.4 历史快照与迷你趋势图（数据采集页）</h3>
 <p>采集到某个 ASIN 后点「记一条快照」，会写进本机 <code>data/snapshots/&lt;ASIN&gt;.jsonl</code>（一行一个 JSON）。下次再记，就能看到价格 / 星级 / 评论数 / 类目排名四条小趋势。</p>
 <p>三个刻意设计：</p>
 <ul><li><strong>值没变就不写</strong>。同一份数据点两次，第二次不落盘，并告诉你原因 —— 否则趋势图上会出现一串完全相同的点。</li><li><strong>不插值</strong>。中间缺数据就断开，绝不把相隔一个月的两点连成一条假曲线。</li><li><strong>不预测</strong>。两个点才画；只有 1 条时直接说&quot;一个点画不出趋势&quot;。</li></ul>
-<h3 id="sec-70">18.5 可选插件：本地抠图（设置页）</h3>
+<h3 id="sec-71">18.5 可选插件：本地抠图（设置页）</h3>
 <p>本项目<strong>不打包模型</strong>（rembg 要 Python + onnxruntime，几百 MB）。想用就自己在本机起一个 rembg 服务，在 <code>.env.local</code> 写：</p>
 <pre><code>REMBG_URL=http://127.0.0.1:7000/api/remove</code></pre>
 <p>重启服务后，图片库每张图会多一个「抠图」按钮，结果存进 <code>data/gen/</code>。<br>目标地址<strong>只允许本机或私网</strong>（127.0.0.1 / localhost / ::1 / 10.x / 192.168.x / 172.16–31.x）—— 这个代理是服务端代发请求，不限制就是 SSRF 跳板。没配时接口明确回 <code>not-configured</code>，界面显示&quot;未启用&quot;，不假装有这个功能。</p>
-<h2 id="sec-71">十九、A+ 骨架 / 批量质检 / 第三方词表</h2>
+<h2 id="sec-72">十九、A+ 骨架 / 批量质检 / 第三方词表</h2>
 <p>这三块解决的是同一类问题：<strong>单条流程走通之后，真实工作里还会卡住的地方</strong>。<br>它们都没有新增独立视图 —— 两个在「文案与质检」页的抽屉里，一个在「取词」区。</p>
-<h3 id="sec-72">19.1 A+ 内容模块骨架（文案与质检页 → 抽屉 ⑧）</h3>
+<h3 id="sec-73">19.1 A+ 内容模块骨架（文案与质检页 → 抽屉 ⑧）</h3>
 <p>品牌备案之后才有 A+。多数人卡在&quot;打开编辑器，三栏空白，不知道先写哪句&quot;。<br>这一步给<strong>三块模块的结构、写作预算与配图提示词</strong>，内容从你已经在上面填好的品牌 / 产品名 / 卖点派生。</p>
 <div class="tblwrap"><table><thead><tr><th>模块</th><th>它负责回答</th><th>结构</th></tr></thead><tbody><tr><td>品牌故事</td><td>你是谁、为什么做这个</td><td>标题 + 副标题 + 正文（三张卡片图）</td></tr><tr><td>对比表</td><td>我这款和别的型号差在哪</td><td>表头 + 6 个维度（本品 + 最多 5 个竞品）</td></tr><tr><td>模块网格</td><td>让不看字的人也能懂</td><td>三格，每格一个小标题 + 一句说明</td></tr></tbody></table></div>
 <p>三条边界，界面上也这么写：</p>
 <ol><li><strong>字数预算是本工具的建议值</strong>，用来防&quot;一句话写 400 字&quot;；各模块字段的硬限制以<strong>模块编辑页显示的计数</strong>为准。本工具不冒充官方值。</li><li><strong>只出骨架，不出可提交的模块代码、不生成图片</strong>。后台编辑器只认它自己的字段，任何&quot;导出即上传&quot;的说法都是假的。</li><li>A+ 里的文字同样受 Listing 的合规约束。自检<strong>直接复用</strong> <code>listing.js</code> 的促销词 / 声明词 / 特殊符号表，外加 A+ 特有的四类高风险表述：</li></ol>
 <p>   价格与促销（会过期）、贬低竞品、排名与畅销宣称、绝对化承诺。</p>
 <p>缺品牌名或卖点时，对应位置写 <code>【待填】</code> 并在顶部列出缺什么 —— 不替你编一个品牌故事。</p>
-<h3 id="sec-73">19.2 批量质检（文案与质检页 → 抽屉 ⑨）</h3>
+<h3 id="sec-74">19.2 批量质检（文案与质检页 → 抽屉 ⑨）</h3>
 <p>单条质检回答&quot;这条行不行&quot;，批量回答<strong>&quot;我 20 条里先改哪条&quot;</strong>。</p>
 <p><strong>输入格式</strong>（两种都认，一次最多 30 条）：</p>
 <pre><code>B0ABC12345
@@ -447,23 +464,41 @@ Premium Ceramic Mug 350ml Double Wall Insulated ...
 <p><strong>排序规则是刻意的</strong>：先按&quot;有没有命中硬规则（P 级）&quot;，再按分数。<br>一条 92 分但标题超限（P1）的链接，比 78 分全是软规则的更急 —— 只按分数排会把最急的那条排到中间。</p>
 <p><strong>口径必须说清</strong>：批量模式只有标题 + 五点，缺 Item Highlights、Search Terms、Rufus 字段与覆盖度，<br>所以出的是<strong>同口径的部分维度分</strong>（权重 61/100，其余按归一）。行与行之间可比，<br>但<strong>不要</strong>拿它和单条页面上的健康分比大小。界面上这句话原样写着。</p>
 <p>解析不出来的块<strong>报错并跳过</strong>，不拿第一行五点冒充标题；条数超限直接报错，不静默截断。<br>汇总可导出 CSV（带 BOM，Excel 打开不乱码）。</p>
-<h3 id="sec-74">19.3 第三方关键词 CSV 导入（文案与质检页 → 取词区）</h3>
+<h3 id="sec-75">19.3 第三方关键词 CSV 导入（文案与质检页 → 取词区）</h3>
 <p>卖家精灵 / Helium 10 / Jungle Scout 都能导出&quot;关键词 + 搜索量&quot;。本工具<strong>不自己算、也不估</strong>搜索量，<br>但你导出的数据应当能直接用，否则只能手工敲几百个词。</p>
 <div class="tblwrap"><table><thead><tr><th>能识别的表头</th><th>例子</th></tr></thead><tbody><tr><td>关键词</td><td><code>Keyword Phrase</code> / <code>Search Term</code> / <code>Keyword</code> / <code>关键词</code> / <code>搜索词</code></td></tr><tr><td>搜索量</td><td><code>Search Volume</code> / <code>Est. Searches</code> / <code>月搜索量(精确)</code> / <code>搜索热度</code></td></tr><tr><td>ASIN</td><td>只认精确的 <code>ASIN</code> / <code>Child ASIN</code>（<strong>不认</strong> <code>Sponsored ASINs</code>）</td></tr></tbody></table></div>
 <p>处理细节：</p>
 <ul><li><strong>分隔符自动嗅探</strong>：逗号 / 分号 / 制表符都认（欧洲区 Excel 默认分号，从表格复制过来常是制表符）。</li><li><strong>搜索量解析</strong>：<code>1,200</code> / <code>12K</code> / <code>1.2万</code> 都能读；读不出来留空并记原因，<strong>不填 0</strong>（0 会被读成&quot;没人搜&quot;）。</li><li><strong>重复词</strong>保留搜索量更大的那条。</li><li><strong>千分位逗号没加引号</strong>（<code>保温杯,8,500</code>）会把搜索量读成 8 —— 这种行标成&quot;存疑&quot;、界面显示 <code>?</code>，并提示重导，不假装读对了。</li><li><strong>不猜列</strong>：找不到关键词列就报错并列出实际表头。猜错会把 ASIN 当关键词，然后整张覆盖表全红。</li></ul>
 <p>导入后点「把这批词填进自定义关键词」（按搜索量取前 200 个），再跑覆盖度分析，<br>表里会多一列<strong>搜索量</strong>。这一列只用于排序取舍，<strong>不参与覆盖判定</strong>；表下会标&quot;来自你导入的 xxx.csv，不是本工具估算的&quot;。</p>
-<h3 id="sec-75">19.4 一份输入，全站共用（文案与质检页 → 左侧「产品与语料」）</h3>
+<h3 id="sec-76">19.4 一份输入，全站共用（文案与质检页 → 左侧「产品与语料」）</h3>
 <p>左边「产品与语料」里的<strong>品牌 / 产品名 / 卖点 / 规格</strong>是这一页唯一的输入源。⑥ Rufus 检查、⑦ 竞品关键词 → 文案提示词、⑧ A+ 骨架三块都直接读它，<strong>不会再有第二个「产品名」输入框</strong>。</p>
 <ul><li>每个抽屉展开时，顶部有一行<strong>共用数据状态条</strong>：<code>共用一份数据 · 品牌 ✓ · 产品名 ✓ · 卖点 2 条 · 规格 缺</code>。缺哪项标红，点「去左栏补」直接跳到那个空着的框。</li><li>⑦ 里的产品名是<strong>回显</strong>，不是输入框 —— 显示「取自左栏」，改了左栏这里立刻跟着变。同一件事不问第二遍。</li><li>⑨ 批量质检是例外（它的输入是多条），但多了一个「<strong>带上当前这条</strong>」按钮：把右栏已写好的标题 + 五点作为最后一块塞进去，不用再粘一次。</li></ul>
 <p>这样做的代价也要说清：<strong>三块下游抽屉不能脱离左栏单独用</strong>。如果你只想快速跑一次 A+ 骨架，也得先把品牌和卖点填进左栏——这是&quot;一份数据&quot;的必然结果，换来的是不会出现&quot;左边改了产品名、右边还用旧名字生成&quot;这种互相矛盾的结果。</p>
-<h2 id="sec-76">二十、术语表</h2>
-<div class="tblwrap"><table><thead><tr><th>术语</th><th>意思</th></tr></thead><tbody><tr><td><strong>Listing</strong></td><td>商品详情页的整套内容：标题、五点、图片、后台词等</td></tr><tr><td><strong>Item Highlights</strong></td><td>2026 年 7 月新增字段（API 名 <code>title_differentiation</code>），125 字符，参与搜索</td></tr><tr><td><strong>五点 / Bullet Points</strong></td><td>详情页上五条卖点描述，每条上限 500 字符</td></tr><tr><td><strong>Search Terms</strong></td><td>后台搜索词，买家看不见，上限 250 字节</td></tr><tr><td><strong>A+ Content</strong></td><td>亚马逊品牌旗舰店版的图文详情页</td></tr><tr><td><strong>Rufus / Alexa for Shopping</strong></td><td>亚马逊的购物助手，会先做结构化比对再引用商品信息</td></tr><tr><td><strong>P 档 / C 档</strong></td><td>质检规则的两档：P = 必须改，C = 建议改</td></tr><tr><td><strong>Prompt</strong></td><td>给生图模型的指令文本</td></tr><tr><td><strong>图生图</strong></td><td>上传一张参考图，让模型按参考图生成新图</td></tr><tr><td><strong>Style Lock</strong></td><td>固定一套视觉参数（配色、光线、字体、质感），保证多张图风格一致</td></tr><tr><td><strong>Best Sellers</strong></td><td>亚马逊公开的类目销量榜页面</td></tr><tr><td><strong>IndexedDB</strong></td><td>浏览器自带的本地数据库，用来存历史记录</td></tr><tr><td><strong>原子写</strong></td><td>先写临时文件再整体替换，避免写到一半留下坏文件</td></tr></tbody></table></div>
+<h2 id="sec-77">二十、Agent 编排：把一句话拆成几步，并告诉你每步成没成</h2>
+<blockquote>位置：<strong>设置与诊断 → Agent 运行轨迹</strong>（没有新增导航视图，仍是 8 个）。</blockquote>
+<h3 id="sec-78">20.1 它解决什么问题</h3>
+<p>前面十九个功能都是&quot;点一个按钮做一件事&quot;。真实场景里，一句话往往要串好几步：</p>
+<blockquote>「帮我质检这条 listing 并看关键词覆盖」</blockquote>
+<p>传统做法是把这句话交给模型自由发挥——它可能漏掉质检、可能编一个不存在的工具、<br>也可能三步都&quot;成功&quot;了却一条证据都没给。这块功能把这件事<strong>结构化成一张可校验的任务图</strong>：<br>先规划（哪几步、用什么工具、参数从哪来），再执行，最后由评审检查&quot;这次交付成不成立&quot;。</p>
+<h3 id="sec-79">20.2 三个角色，各管一段</h3>
+<div class="tblwrap"><table><thead><tr><th>角色</th><th>做什么</th><th>不做什么</th></tr></thead><tbody><tr><td>规划</td><td>把需求拆成 DAG（步骤 / 工具 / 参数 / 依赖）</td><td>不判断合规、不给结论</td></tr><tr><td>执行</td><td>按依赖顺序调工具，失败时重试 1 次 → 同类降级 → 如实上报</td><td>不猜参数、不跨类顶替、不带着半截数据硬跑</td></tr><tr><td>评审</td><td>按任务要求检查：证据够不够、该有的步骤有没有、字段缺不缺</td><td>不重试、不改写结论；只说&quot;哪里不成立 + 下一步能做什么&quot;</td></tr></tbody></table></div>
+<p><strong>没配模型也能用</strong>：内置一套确定性规则计划，覆盖质检 / 关键词覆盖 / 出图三类最常见需求；<br>听不懂就明说&quot;没听懂&quot;，<strong>不硬凑一个计划</strong>。</p>
+<h3 id="sec-80">20.3 你会看到什么</h3>
+<ul><li>每行一步：工具名、状态（完成 / 失败 / 跳过 / 降级）、耗时。</li><li>失败的步骤是红的，并且写着<strong>为什么</strong>（不是一句&quot;失败了&quot;）。</li><li>发生降级时写明&quot;原来用哪个、换成了哪个&quot;。</li><li>需要你补充信息时，直接在面板里给选项（含&quot;都不是&quot;），点完接着跑，不用重说一遍。</li><li>结论行给出：证据条数、总耗时、有没有触发重规划。</li><li>面板下方列出<strong>最近 5 次运行</strong>（时间 / 任务 / 通过或未通过 + 归因）。只存状态，<strong>不存你的文案内容</strong>。</li></ul>
+<h3 id="sec-81">20.4 几个刻意的边界</h3>
+<ol><li><strong>写操作必须先看预览</strong>：计划里出现会改数据的步骤时，先摊开&quot;要动什么&quot;（工具 + 参数），</li></ol>
+<p>   点「确认执行」才真跑，点「取消」则一步都不执行。当前 13 个工具全是只读的，<br>   这条机制已在等第一个写工具接入（后端拦截 + 前端确认按钮都有单测/端到端覆盖）。</p>
+<ol><li><strong>重规划最多一次</strong>：第二次还不行，说明问题不在计划，而在工具或数据——再试只是多花一次额度。</li><li><strong>规则拦截不给&quot;绕过&quot;建议</strong>：平台规则不通过就是不能上传，工具不会教你怎么绕。</li><li><strong>不把&quot;有 P 级问题&quot;说成&quot;部分成功&quot;</strong>：要么通过，要么明确告诉你哪几项不成立。</li></ol>
+<h3 id="sec-82">20.5 质量怎么保证</h3>
+<ul><li><code>npm run test:agent</code> → <strong>247 条断言</strong>：白名单、参数校验、信封、证据、降级边界、计划校验、重试、评审、记忆、预览。</li><li><code>npm run eval:agent</code> → <strong>40 条金标任务 / 160 个判定点</strong>，报表在 <code>docs/Agent评测报告-YYYY-MM-DD.md</code>。</li></ul>
+<p>  唯一的 P0 判据是「<strong>无证据却判通过</strong>」，出现即整体不通过。</p>
+<h2 id="sec-83">二十一、术语表</h2>
+<div class="tblwrap"><table><thead><tr><th>术语</th><th>意思</th></tr></thead><tbody><tr><td><strong>Listing</strong></td><td>商品详情页的整套内容：标题、五点、图片、后台词等</td></tr><tr><td><strong>Item Highlights</strong></td><td>2026 年 7 月新增字段（API 名 <code>title_differentiation</code>），125 字符，参与搜索</td></tr><tr><td><strong>五点 / Bullet Points</strong></td><td>详情页上五条卖点描述，每条上限 500 字符</td></tr><tr><td><strong>Search Terms</strong></td><td>后台搜索词，买家看不见，上限 250 字节</td></tr><tr><td><strong>A+ Content</strong></td><td>亚马逊品牌旗舰店版的图文详情页</td></tr><tr><td><strong>Rufus / Alexa for Shopping</strong></td><td>亚马逊的购物助手，会先做结构化比对再引用商品信息</td></tr><tr><td><strong>P 档 / C 档</strong></td><td>质检规则的两档：P = 必须改，C = 建议改</td></tr><tr><td><strong>Prompt</strong></td><td>给生图模型的指令文本</td></tr><tr><td><strong>图生图</strong></td><td>上传一张参考图，让模型按参考图生成新图。<strong>只对能「保留原产品」的模板开放</strong>：对比图 / 信息图 / 尺寸图 / 包装图 / 多角度网格会明确拒绝并给出理由（这些图必须重新画，复用参考图只会得到两张一样的图）</td></tr><tr><td><strong>Style Lock</strong></td><td>固定一套视觉参数（配色、光线、字体、质感），保证多张图风格一致</td></tr><tr><td><strong>Best Sellers</strong></td><td>亚马逊公开的类目销量榜页面</td></tr><tr><td><strong>IndexedDB</strong></td><td>浏览器自带的本地数据库，用来存历史记录</td></tr><tr><td><strong>原子写</strong></td><td>先写临时文件再整体替换，避免写到一半留下坏文件</td></tr></tbody></table></div>
 <hr>
-<h2 id="sec-77">附：版本与验证</h2>
-<ul><li>当前版本：<code>listing-studio/1.0.0</code></li><li>自检规模：580（规则与静态断言）+ 272（服务端接口）+ 199（浏览器端到端）= <strong>1051 条</strong>；另有两套单列：MCP 协议 248 条、词库与采集器 136 条。<code>npm run test:all</code> 五套全跑，合计 <strong>1435 条</strong></li><li>运行环境：Node.js ≥ 20.15，零第三方依赖</li><li>界面语言：简体中文；生成的 Prompt 为英文（生图模型对英文指令更稳定）</li></ul>
+<h2 id="sec-84">附：版本与验证</h2>
+<ul><li>当前版本：<code>listing-studio/1.0.0</code></li><li>自检规模：760（规则与静态断言）+ 351（服务端接口）+ 234（浏览器端到端）= <strong>1345 条</strong>；另有三套单列：MCP 协议 248 条、词库与采集器 144 条、Agent 层 268 条。<code>npm run test:all</code> 六套全跑，合计 <strong>2005 条</strong></li><li>运行环境：Node.js ≥ 20.15，零第三方依赖</li><li>界面语言：简体中文；生成的 Prompt 为英文（生图模型对英文指令更稳定）</li></ul>
 <blockquote>这份文档描述的是当前版本的实际行为。如果某个按钮的位置或文案与文档不一致，以界面为准，并欢迎指出。</blockquote>
-<footer class="end">跨境 Listing 质检工作台 · 功能详细介绍 ｜ 生成于 2026-11-08</footer>
+<footer class="end">跨境 Listing 质检工作台 · 功能详细介绍 ｜ 生成于 2026-12-07</footer>
 </div>
 </body>
 </html>

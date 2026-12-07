@@ -47,7 +47,7 @@ node server-public.mjs   # 线上演示形态：绑 0.0.0.0 + 取 $PORT + 禁写
 
 ```
 跨境Listing优化工作台/
-├── index.html                     751   单页外壳：8 个视图 + 全部 DOM id
+├── index.html                     910   单页外壳：5 个视图 + 全部 DOM id
 ├── server.mjs                    1419   本地服务：13 个接口（静态、上传、生图、识图、LLM、SSE 编排、竞品抓取、词库读取）
 ├── server-public.mjs               23   线上形态入口：HOST=0.0.0.0、PORT=$PORT、LISTING_NO_KEY_WRITE=1
 ├── package.json                    24   仅 type/engines/scripts，无依赖
@@ -58,10 +58,10 @@ node server-public.mjs   # 线上演示形态：绑 0.0.0.0 + 取 $PORT + 禁写
 │   ├── app.js                    4916   前端主控：路由、消息模型、四张工作卡、设置、健康分/VOC/快照/体检
 │   ├── app.css                    848   全部样式（含自绘下拉、健康分、体检、A+ 骨架）
 │   ├── orchestrator.js            757   编排层：意图→主体→模板→驱动→StyleLock→组装
-│   ├── prompt-engine.js          1375   视觉 Prompt 引擎：匹配/诊断/构图/整套规划/机械自检
+│   ├── prompt-engine.js          1380   视觉 Prompt 引擎：匹配/诊断/构图/整套规划/机械自检
 │   ├── templates.js              1994   25 个模板（**自动生成，勿手改**）
 │   ├── listing.js                1879   Listing 领域：规则集/草稿/导出/词频/覆盖度/4 套语种利益词
-│   ├── rufus.js                   364   Rufus 准入层：5 组 7 条规则
+│   ├── rufus.js                   366   Rufus 准入层：5 组 7 条规则
 │   ├── rufus-facts.js             396   事实抽取：单位/数量/材质冲突/问题覆盖
 │   ├── rufus-data.js              786   属性表 + 问题矩阵（8 个产品类型，只读数据）
 │   ├── amazon.js                  678   页面解析：详情页/搜索页/纯文本/书签脚本（含评论区）
@@ -74,7 +74,7 @@ node server-public.mjs   # 线上演示形态：绑 0.0.0.0 + 取 $PORT + 禁写
 │   ├── keywords-store.js          200   词库只读落盘层（**刻意没有写函数**）
 │   ├── score.js                   303   健康分（8 维加权合计 100、硬规则封顶 55、缺数据归一不补 0）
 │   ├── reviews.js                 303   评论 VOC：14 个方面聚类、高频疑问、词频候选
-│   ├── image-audit.js             307   成图体检（纯像素；不做 OCR、不判 Logo）
+│   ├── image-audit.js             406   成图体检（纯像素；不做 OCR、不判 Logo）
 │   ├── snapshots.js               144   历史快照 + sparkline（不插值、两点才画、断点不连线）
 │   ├── aplus.js                   304   A+ 骨架（三块模块 + 配图提示词；复用 listing 词表）
 │   ├── batch-lint.js              209   批量质检（硬规则优先排序；同口径部分维度分）
@@ -95,14 +95,25 @@ node server-public.mjs   # 线上演示形态：绑 0.0.0.0 + 取 $PORT + 禁写
 │   ├── README.md                  295   接入说明：是什么/不是什么、八个工具、排错表、边界
 │   └── clients/                        6 份现成配置（Claude Desktop/Code、Cursor、VS Code、Codex、WorkBuddy）
 ├── tools/
-│   ├── selftest.mjs              5619   纯逻辑回归，649 条
-│   ├── verify-server.mjs         1216   服务端安全回归，297 条（真起服务、真发请求）
-│   ├── browser-selftest.mjs      1066   端到端回归，202 条（真起浏览器，走 CDP）
+│   ├── selftest.mjs              6451   纯逻辑回归，760 条
+│   ├── verify-server.mjs         1616   服务端安全回归，351 条（真起服务、真发请求）
+│   ├── browser-selftest.mjs      1343   端到端回归，234 条（真起浏览器，走 CDP）
 │   ├── mcp-selftest.mjs          1290   MCP 协议回归，248 条（真起进程灌 JSON-RPC；结尾硬断言 data/ 未变）
-│   ├── keywords-selftest.mjs      519   词库与采集器回归，136 条（含 dry-run 实跑到临时目录）
+│   ├── keywords-selftest.mjs      564   词库与采集器回归，144 条（含 dry-run 实跑到临时目录）
 │   ├── collect-keywords.mjs       674   周更采集器：词根覆盖层 → 搜索建议 → 榜单 ASIN（有节流、失败不覆盖、非 US 需显式放行）
 │   ├── fixtures/keywords/              自检专用假数据（`_fixture` 已标明，ASIN 形如 B0FIX00001）
-│   ├── expected-counts.json             五套断言数基线（assert-count.mjs 守「只增不减」）
+│   ├── agent/                          Agent 编排层（10 文件 / 2,090 行，全部可在 Node 里 import 断言）
+│   │   ├── envelope.mjs          121   统一信封：confidence 不猜、证据必须带 source
+│   │   ├── registry.mjs          222   白名单 / 参数校验（不强转）/ 信封 / 计时
+│   │   ├── tools.mjs             443   13 工具（12 可执行 + ask_user），纯函数薄包装
+│   │   ├── planner.mjs           372   DAG 校验（幻觉工具/成环/超步数/反问非终点）+ 规则兜底
+│   │   ├── executor.mjs          261   拓扑执行 / @ 绑定 / 重试 / 同类降级（有下游不降级）
+│   │   ├── critic.mjs            246   任务级 rubric + 修复动作（fix_ops ≤ 3）
+│   │   ├── loop.mjs              172   规划→执行→评审→最多一次重规划；反问/写确认即暂停
+│   │   ├── memory.mjs            177   run / session / pref 三库（pref 不进评分）
+│   │   ├── runlog.mjs             55   SSE 事件日志（断线续传不重跑）
+│   │   └── index.mjs              21   装配（只导出 registry）
+│   ├── expected-counts.json             六套断言数基线（assert-count.mjs 守「只增不减」）
 │   ├── build-templates.mjs        119   从上游仓库 JSON 生成 templates.js
 │   ├── make-share-pack.py         311   白名单打包 + 形态扫描 + 解压后实地跑一遍
 │   ├── check-doc-numbers.py       151   核对文档里的行数/断言数是否与磁盘一致
@@ -571,13 +582,14 @@ probeServer()  ──在线──► postChat() ──SSE──► server.mjs /a
 
 | 套件 | 条数 | 跑什么 | 特点 |
 |---|---|---|---|
-| `tools/selftest.mjs` | **649** | 纯逻辑：Prompt 9 段、首图法规层、模板匹配排序、词频、规则命中、导出、store 纯函数、zip | 断言对象是**行为**（Prompt 里到底有没有那串约束），不是实现细节 |
-| `tools/verify-server.mjs` | **297** | 真起 `server.mjs`、真发请求 | 目录穿越、Host 校验、SSRF、图片库路径、竞品参数白名单；进出各备份/还原 `.env.local` |
-| `tools/browser-selftest.mjs` | **202** | 真起浏览器（CDP，Node 内置 WebSocket） | `file://` 不启动、真实渲染、IndexedDB 读写、下拉替身定位、事件链 |
+| `tools/selftest.mjs` | **764** | 纯逻辑：Prompt 9 段、首图法规层、模板匹配排序、词频、规则命中、导出、store 纯函数、zip | 断言对象是**行为**（Prompt 里到底有没有那串约束），不是实现细节 |
+| `tools/verify-server.mjs` | **357** | 真起 `server.mjs`、真发请求 | 目录穿越、Host 校验、SSRF、图片库路径、竞品参数白名单；进出各备份/还原 `.env.local` |
+| `tools/browser-selftest.mjs` | **218** | 真起浏览器（CDP，Node 内置 WebSocket） | `file://` 不启动、真实渲染、IndexedDB 读写、下拉替身定位、事件链 |
 | `tools/mcp-selftest.mjs` | **248** | 真起 `mcp/server.mjs`、真灌 JSON-RPC | stdout 纯度、工具契约、四态口径、6 份客户端配置可用性；结尾硬断言 `data/` 未变 |
-| `tools/keywords-selftest.mjs` | **136** | 采集器 dry-run 到临时目录 | 种子口径、合并唯一性、陈旧四态、失败不覆盖、文件锁 |
-| **产品三套合计** | **1148** | — | 顺序执行，全绿（MCP / 词库两套单独计，不入三套合计；`test:all` 已跑满五套 = 1532） |
-| **五套合计** | **1532** | — | 顺序执行，全绿 |
+| `tools/keywords-selftest.mjs` | **144** | 采集器 dry-run 到临时目录 | 种子口径、合并唯一性、陈旧四态、失败不覆盖、文件锁 |
+| `tools/agent-selftest.mjs` | **247** | Agent 工具层（不联网、不调模型） | 白名单含 `toString` / `__proto__` 原型链攻击；参数校验**不做类型强转**；`cost_ms` 由注入时钟证明是**测量值**；证据无 `source` 必须剔除；跨等价类降级必须被拒 |
+| **产品三套合计** | **1148** | — | 顺序执行，全绿（MCP / 词库 / Agent 三套单独计，不入三套合计） |
+| **六套合计** | **1878** | — | `test:all` 顺序执行，全绿（2026-12-06 起把 agent 层串进来） |
 
 辅助：`tools/check-doc-numbers.py` 核对文档行数与断言数（跑完会打印「全部一致（N 项）」）；`tools/make-share-pack.py` 打包后**解压到干净目录再跑一遍 selftest 与 mcp-selftest**。
 

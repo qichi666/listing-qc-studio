@@ -57,19 +57,16 @@
     </div>
     <!-- 导航图标：统一描边 inline SVG（viewBox 24 / 描边 1.75 / currentColor / 20px），
          与 app.js 里 ICONS 注册表的规格**逐项一致**。
-         注意：这 8 个是全项目唯一的「内联例外」—— index.html 是静态页面，拿不到 app.js 的常量；
+         注意：这 5 个是全项目唯一的「内联例外」—— index.html 是静态页面，拿不到 app.js 的常量；
          除它们之外任何图标都必须从那个注册表取，不许在这里再抄一份图形。 -->
     <nav class="nav" id="nav">
-      <div class="group">创作</div>
+      <div class="group">工作台</div>
       <button data-view="chat" class="on" title="创作台：描述产品 → 匹配模板 → 出 Prompt 或直接出图"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M20.5 3.5h-17A1.5 1.5 0 0 0 2 5v10a1.5 1.5 0 0 0 1.5 1.5H7v4l5-4h8.5A1.5 1.5 0 0 0 22 15V5a1.5 1.5 0 0 0-1.5-1.5z"/><path d="M7.5 8.5h9"/><path d="M7.5 12h5.5"/></svg></span><span class="lbl">创作台<em>描述产品 → 出图</em></span></button>
-      <button data-view="templates" title="模板库：25 个场景模板，可搜索、可预览"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg></span><span class="lbl">模板库<em>25 个场景模板</em></span></button>
-      <button data-view="library" title="图片库：生成过的图片都在这里"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.7" cy="8.7" r="1.8"/><path d="M21 16l-4.2-4.2a1.8 1.8 0 0 0-2.54 0L6.5 21"/></svg></span><span class="lbl">图片库<em>生成的图在这</em></span></button>
-      <div class="group">Listing</div>
-      <button data-view="listing" title="文案与质检：填产品 → 生成草稿 → 逐条体检（主流程）"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M14 2.5H7A1.5 1.5 0 0 0 5.5 4v16A1.5 1.5 0 0 0 7 21.5h10a1.5 1.5 0 0 0 1.5-1.5V7z"/><path d="M14 2.5V7h4.5"/><path d="M9 12.5h6"/><path d="M9 16.5h4"/></svg></span><span class="lbl">文案与质检<em>填 → 生成 → 体检</em></span></button>
-      <button data-view="capture" title="数据采集：贴商品页或搜索结果，抓成结构化字段"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M20.5 15v4.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5V15"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M12 15V3.5"/></svg></span><span class="lbl">数据采集<em>从商品页抓字段</em></span></button>
-      <button data-view="words" title="本周词库：定时任务每周抓的词，可搜索、可排序、可送进文案页"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M9.5 7h11"/><path d="M9.5 12h11"/><path d="M9.5 17h11"/><circle cx="4.6" cy="7" r="1"/><circle cx="4.6" cy="12" r="1"/><circle cx="4.6" cy="17" r="1"/></svg></span><span class="lbl">本周词库<em>每周抓的词</em></span></button>
-      <button data-view="vault" title="本地产物：保存在浏览器 IndexedDB 里的结果，可导出"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><rect x="2.5" y="3.5" width="19" height="5.5" rx="1.5"/><path d="M4.5 9v10.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13.5h4"/></svg></span><span class="lbl">本地产物<em>存在这台机器</em></span></button>
-      <div class="group">系统</div>
+      <button data-view="listing" title="文案与质检：填产品 → 生成草稿 → 逐条体检（主流程）"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M14 2.5H7A1.5 1.5 0 0 0 5.5 4v16A1.5 1.5 0 0 0 7 21.5h10a1.5 1.5 0 0 0 1.5-1.5V7z"/><path d="M14 2.5V7h4.5"/><path d="M9 12.5h6"/><path d="M9 16.5h4"/></svg></span><span class="lbl">Listing 工作台<em>素材 → 文案 → 体检</em></span></button>
+            <div class="group">数据</div>
+      <button data-view="words" title="本周词库：定时任务每周抓的词，可搜索、可排序、可送进文案页"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M9.5 7h11"/><path d="M9.5 12h11"/><path d="M9.5 17h11"/><circle cx="4.6" cy="7" r="1"/><circle cx="4.6" cy="12" r="1"/><circle cx="4.6" cy="17" r="1"/></svg></span><span class="lbl">词库<em>每周抓的词</em></span></button>
+      <button data-view="assets" title="我的产出：本机图片 + 浏览器记录，两套存储一个入口"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><rect x="2.5" y="3.5" width="19" height="5.5" rx="1.5"/><path d="M4.5 9v10.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13.5h4"/></svg></span><span class="lbl">我的产出<em>图片 / 记录</em></span></button>
+            <div class="group">系统</div>
       <button data-view="settings" title="设置与诊断：接口配置、服务状态、自检"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></span><span class="lbl">设置与诊断<em>接口 / 状态</em></span></button>
     </nav>
     <div class="status" id="status">
@@ -81,89 +78,101 @@
   <main class="main">
 
     <!-- ── 创作台 ── -->
-    <section class="view on" data-view="chat">
-      <header class="chat-head">
-        <div>
-          <h1>创作台</h1>
-          <p>描述产品与需求 → 匹配 25 个场景模板 → 套用六条铁律 → 出 Prompt 或直接出图</p>
-        </div>
-        <div style="display:flex;align-items:center;gap:10px">
-          <button class="btn sm ghost" id="tplLockBtn" style="display:none" title="点此恢复自动匹配"></button>
-          <span class="tag" id="chatModeTag">…</span>
-          <button class="btn sm ghost" id="clearBtn">清空对话</button>
-        </div>
-      </header>
+        <section class="view on" data-view="chat">
+      <div class="chat-split" id="chatSplit">
+        <div class="chat-col">
+        <header class="chat-head">
+          <div>
+            <h1>创作台</h1>
+            <p>描述产品与需求 → 匹配 25 个场景模板 → 套用六条铁律 → 出 Prompt 或直接出图</p>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px">
+            <button class="btn sm ghost" id="tplLockBtn" style="display:none" title="点此恢复自动匹配"></button>
+            <button class="btn sm ghost" id="tplSideBtn" title="展开 / 收起模板面板" aria-expanded="true">模板</button>
+            <span class="tag" id="chatModeTag">…</span>
+            <button class="btn sm ghost" id="clearBtn">清空对话</button>
+          </div>
+        </header>
 
-      <div class="chat-scroll" id="chatScroll">
-        <div class="chat-inner" id="chatInner"></div>
-      </div>
+        <div class="chat-scroll" id="chatScroll">
+          <div class="chat-inner" id="chatInner"></div>
+        </div>
 
-      <div class="composer">
-        <div class="composer-inner">
-          <div id="attachBox"></div>
-          <div class="crow">
-            <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none">
-            <!-- 只有图标没有文字，所以除了 title 还要给 aria-label（读屏软件读 title 不可靠）。
-                 图形本身由 app.js 的 ICONS 注册表在启动时注入 —— 同一张图不许在 HTML 里再抄一份。 -->
-            <button class="btn ghost" id="attachBtn" title="上传参考图（走图生图）" aria-label="上传参考图（走图生图）"></button>
-            <button class="btn ghost" id="plusBtn" title="随机来一个示例">＋</button>
-            <textarea class="field" id="input" rows="2"
-              placeholder="描述你的产品和图片需求，例如：帮我生成一款蓝色蓝牙耳机的白底主图"></textarea>
-            <button class="btn ghost" id="packBtn" title="规划整套图片包（5 主图 + 9 详情页）">整套</button>
-            <button class="btn primary" id="sendBtn">发送</button>
-            <button class="btn danger" id="stopBtn" style="display:none">停止</button>
+        <div class="composer">
+          <div class="composer-inner">
+            <div id="attachBox"></div>
+            <div class="crow">
+              <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none">
+              <!-- 只有图标没有文字，所以除了 title 还要给 aria-label（读屏软件读 title 不可靠）。
+                   图形本身由 app.js 的 ICONS 注册表在启动时注入 —— 同一张图不许在 HTML 里再抄一份。 -->
+              <button class="btn ghost" id="attachBtn" title="上传参考图（走图生图）" aria-label="上传参考图（走图生图）"></button>
+              <button class="btn ghost" id="plusBtn" title="随机来一个示例">＋</button>
+              <textarea class="field" id="input" rows="2"
+                placeholder="描述你的产品和图片需求，例如：帮我生成一款蓝色蓝牙耳机的白底主图"></textarea>
+              <button class="btn ghost" id="packBtn" title="规划整套图片包（5 主图 + 9 详情页）">整套</button>
+              <button class="btn primary" id="sendBtn">发送</button>
+              <button class="btn danger" id="stopBtn" style="display:none">停止</button>
+            </div>
           </div>
         </div>
-      </div>
-    </section>
-
-    <!-- ── 模板库 ── -->
-    <section class="view" data-view="templates">
-      <div class="pane-scroll">
-        <div class="pane-narrow">
-          <h2 class="sec">场景模板库</h2>
-          <p class="sub">25 个模板由 <code>tools/build-templates.mjs</code> 从参考仓库的 <code>references/templates/*.json</code> 自动生成——<b>不手抄、不改写</b>。每个模板含 prompt_template / 风格变体 / 品类建议 / 示例 / anti_ai_tips。</p>
-
-          <div class="rowline" style="margin-bottom:14px">
-            <input class="in" id="tplSearch" placeholder="搜模板：白底 / 小红书 / UGC / 爆炸图 / infographic …" style="max-width:420px">
+    
+        </div>
+        <aside class="tpl-side" id="tplSide">
+          <div class="tpl-side-head">
+            <b>场景模板</b>
             <span class="chip p" id="tplCount">25 / 25</span>
+            <button class="btn ghost sm" id="tplSideClose" title="收起面板" aria-label="收起面板">收起</button>
           </div>
-
-          <div class="card" id="autoMatchCard">
+          <div class="tpl-side-body">
+            <p class="hint" style="margin:0 0 10px">默认自动匹配；这里用来搜、看、临时固定下一条。点模板卡片可看细节。</p>
+            <input class="in" id="tplSearch" placeholder="搜模板：白底 / 小红书 / UGC / 爆炸图 / infographic …" style="width:100%">
+            
+            <div class="card" id="autoMatchCard">
             <h3>自动匹配预览 <span class="chip">默认机制 · 不需要手选</span></h3>
             <p class="hint">
-              创作台<b>默认自动选模板</b>：从你这句话里找关键词（trigger_phrases &gt; 别名 &gt; keywords），
-              再叠加当轮上下文（品类 / 转化驱动力 / 有没有上传参考图）来决定用哪一个。
-              把想说的话敲进下面，这里会实时显示<b>会选到哪个、依据是什么、还有哪些备选</b>：
+            创作台<b>默认自动选模板</b>：从你这句话里找关键词（trigger_phrases &gt; 别名 &gt; keywords），
+            再叠加当轮上下文（品类 / 转化驱动力 / 有没有上传参考图）来决定用哪一个。
+            把想说的话敲进下面，这里会实时显示<b>会选到哪个、依据是什么、还有哪些备选</b>：
             </p>
             <input class="in" id="autoMatchInput" style="width:100%"
-              placeholder="例如：给这件黑色 T 恤做一张图 / 帮我做一张白底主图 / 蓝牙耳机怎么拍 / 不露脸展示服装">
+            placeholder="例如：给这件黑色 T 恤做一张图 / 帮我做一张白底主图 / 蓝牙耳机怎么拍 / 不露脸展示服装">
             <div id="autoMatchOut" class="hint" style="margin-top:10px">（在上面输入一句话，即时看匹配过程）</div>
-          </div>
-
-          <div class="grid c3" id="tplGrid"></div>
-
-          <div class="card" id="tplDetail" style="margin-top:18px"></div>
-
-          <div class="card">
+            </div>
+            
+            <div class="grid c3 tpl-grid" id="tplGrid"></div>
+            
+            <div class="card" id="tplDetail"></div>
+            
+            <div class="card">
             <h3>用这个模板出一段 Prompt</h3>
             <p class="hint">本地引擎直接生成，不需要任何 API key。产品主体取最近一次对话里识别出的主体。</p>
             <div class="rowline" style="margin-bottom:10px">
-              <button class="btn ghost sm" id="tplUse">固定用这个模板（仅下一条）</button>
-              <button class="btn ghost sm" id="tplAuto">恢复自动匹配</button>
-              <button class="btn ghost sm" id="tplPromptOnly">只生成 Prompt</button>
-              <button class="btn ghost sm" id="tplCopy">复制 Prompt</button>
+            <button class="btn ghost sm" id="tplUse">固定用这个模板（仅下一条）</button>
+            <button class="btn ghost sm" id="tplAuto">恢复自动匹配</button>
+            <button class="btn ghost sm" id="tplPromptOnly">只生成 Prompt</button>
+            <button class="btn ghost sm" id="tplCopy">复制 Prompt</button>
             </div>
             <pre class="code" id="tplPromptOut">（点上面「只生成 Prompt」）</pre>
+            </div>
+            
           </div>
-        </div>
+        </aside>
       </div>
     </section>
 
     <!-- ── Listing ── -->
     <section class="view" data-view="listing">
       <div class="pane-scroll">
-        <div class="pane-wide">
+        <div class="pane-wide" data-workmode="src">
+
+          <!-- 三个工作模式：素材（输入）→ 文案（产出）→ 进阶（低频）。
+               🔴 这是**视图内子状态**，不是新视图；旧深链 #listing 仍落到这页。
+               原来 5 个平铺区块靠滚动找，现在一次只显示一条路径。 -->
+          <div class="mode-tabs" id="listingModes" role="tablist" aria-label="Listing 工作模式">
+            <button type="button" class="on" data-mode="src">① 素材中心</button>
+            <button type="button" data-mode="edit">② 文案编辑</button>
+            <button type="button" data-mode="tools">③ 进阶与规则</button>
+          </div>
 
           <!-- 页头：一句话说清这页干什么，右边放两个"随时可用"的动作。
                原来这里是一条 5 步步骤条 + 两张大卡平铺，第一屏有 8 个区块；
@@ -171,13 +180,94 @@
           <header class="vhead">
             <div class="vhead-main">
               <h2 class="sec">Listing 文案与合规质检</h2>
-              <p class="sub">左边填产品与竞品语料，右边改文案、看体检。质检是<b>机械判定</b>（字符数 / 促销词 / 特殊符号 / 保证性用语 / 站外引流），不靠模型「觉得没问题」。</p>
+              <p class="sub">素材中心填语料 → 文案编辑改稿看体检 → 进阶与规则查细节。质检是<b>机械判定</b>（字符数 / 促销词 / 特殊符号 / 保证性用语 / 站外引流），不靠模型「觉得没问题」。</p>
             </div>
             <div class="vhead-act">
-              <button class="btn sm" id="btnDraft">生成草稿</button>
               <button class="btn primary sm" id="btnLintDraft">生成并质检</button>
             </div>
           </header>
+
+          <details class="drawer" id="srcDrawer" open>
+            <summary><b>素材中心 · 页面抓取 / 粘贴 / VOC / 历史</b><span>不抓也能在下面手填；CSV 与竞品词也在本模式里</span></summary>
+            <div class="drawer-body">
+              <p class="hint" style="margin:0 0 10px">不做服务端爬虫（会被反爬拦、且抓到的价格/评价未必与真实所见一致）。改用两条<b>用户侧</b>路径，输出同一份数据结构。</p>
+              
+              <div class="card">
+              <h3>方式 A · 书签脚本（推荐，选择器来自实战项目）</h3>
+              <p class="hint">同一个书签<b>自适应两种页面</b>：在<b>商品详情页</b>点 → 抓单条完整数据（含五点/规格/BSR）；在<b>搜索结果页</b>点 → 一次抓整页商品（标题/价格/评分/评论数/ASIN），做竞品对比用这个最省事。</p>
+              <ol style="font-size:13px;color:var(--slate-700);padding-left:20px;line-height:1.9">
+              <li>把下面这个链接<b>拖到浏览器书签栏</b>（或右键复制，新建一个书签并粘贴到网址栏）</li>
+              <li>打开亚马逊的<b>商品详情页</b>，或搜一个词停在<b>搜索结果页</b></li>
+              <li>点这个书签 → 结构化数据进剪贴板</li>
+              <li>回到本页「方式 B」的框里粘贴 → 点「解析」</li>
+              </ol>
+              <div class="rowline" style="margin:12px 0">
+              <!-- 静态内容只放文字：图标由 renderBookmarklet() 从 ICONS 注册表一起注入（避免图形写两份） -->
+              <a class="btn primary" id="bmLink" href="#">抓取亚马逊商品</a>
+              <button class="btn ghost sm" id="bmCopy">复制书签脚本</button>
+              </div>
+              <details>
+              <summary style="cursor:pointer;font-size:12.5px;color:var(--slate-600)">查看脚本源码与选择器出处</summary>
+              <pre class="code" id="bmSrc" style="margin-top:10px"></pre>
+              <!-- 选择器清单原来是首屏一个紫色提示框：对第一次用的人全是 #productTitle 这种噪音，
+              对想改脚本的人又应该紧挨着源码。放进同一个折叠块，两边都更合适。 -->
+              <div class="note info" style="margin-top:10px">
+              选择器合并自两个实战项目：<code>#productTitle</code>、<code>#feature-bullets</code> / <code>#productFactsDesktopExpander</code>、
+              <code>#productDescription</code>、<code>#productDetails_expanderTables_depth*Sections</code> + <code>.a-keyvalue.prodDetTable</code>、
+              <code>#bylineInfo</code>、<code>#landingImage</code> 与 <code>data-old-hires</code> 高清图。<code>/dp/(ASIN)</code> 正则同源。
+              </div>
+              </details>
+              </div>
+              
+              <div class="card">
+              <h3>方式 B · 粘贴内容</h3>
+              <p class="hint">自动识别四种输入：书签脚本产出的 <b>JSON</b>（详情页或搜索结果页）、页面源码 <b>HTML</b>（右键"查看网页源代码"后全选复制，搜索结果页也认）、或纯文本。</p>
+              <label class="f"><span>粘贴框</span>
+              <textarea class="field" id="pasteBox" rows="9" placeholder='{"title":"...","bullets":["..."], ...} 或 {"kind":"search","items":[...]} 或 <html>...</html> 或纯文本'></textarea></label>
+              <div class="rowline">
+              <button class="btn primary sm" id="btnParse">解析</button>
+              <button class="btn ghost sm" id="btnClearPaste">清空</button>
+              <button class="btn ghost sm" id="btnExportProduct">导出 JSON</button>
+              </div>
+              <div class="hint" style="margin-top:6px">粘的是<b>搜索结果页</b>时，解析结果会变成「整页商品表」——可以直接整页送去多竞品对比。</div>
+              <div id="captureOut" style="margin-top:14px"></div>
+              </div>
+              
+              <!-- 评论分析：书签脚本抓到的首屏评论在这里变成痛点/好评/疑问三张清单。
+              放在「方式 B」后面而不是新开一页：它是采集的**下游**，不是独立功能。 -->
+              <div class="card" id="vocCard" hidden>
+              <div class="card-h">
+              <h3>评论分析（VOC）</h3>
+              <span class="chip" id="vocSample">—</span>
+              </div>
+              <div id="vocOut"></div>
+              </div>
+              
+              <!-- 同 ASIN 的历史：价格 / 星级 / 评论数 / BSR。少于 2 条就照实说"画不出趋势"。 -->
+              <div class="card" id="snapCard" hidden>
+              <div class="card-h">
+              <h3>这个 ASIN 的历史</h3>
+              <span class="chip" id="snapCount">—</span>
+              </div>
+              <div class="rowline" style="margin-bottom:8px">
+              <button class="btn sm primary" id="btnSnapSave">记一条快照</button>
+              <button class="btn ghost sm" id="btnSnapRefresh">刷新</button>
+              <span class="hint" id="snapMsg" style="margin:0"></span>
+              </div>
+              <div id="snapOut"></div>
+              </div>
+              
+              <div class="card">
+              <h3>刚采集的数据</h3>
+              <p class="hint">采集结果会自动存进<b>本地产物</b>（浏览器 IndexedDB），刷新页面不丢；也可以在这里手动存一份快照。</p>
+              <div class="rowline">
+              <button class="btn sm" id="btnSaveCapture">保存当前采集结果</button>
+              <span id="captureSaved" class="hint" style="margin:0"></span>
+              </div>
+              </div>
+              
+            </div>
+          </details>
 
           <div class="workbench">
             <!-- ═══ 左：输入 ═══ -->
@@ -317,13 +407,14 @@
                 </div>
 
                 <div class="rowline act">
-                  <button class="btn primary sm" id="btnLint">跑质检</button>
+                  <button class="btn primary sm" id="btnLint">重新质检</button>
                   <button class="btn sm" id="btnExportFields">导出后台字段</button>
                   <button class="btn ghost sm" id="btnMore" aria-expanded="false">更多 ▾</button>
                 </div>
 
                 <div id="morePanel" hidden>
                   <div class="rowline" style="margin-top:2px">
+                    <button class="btn ghost sm" id="btnDraft">生成草稿（不质检）</button>
                     <button class="btn ghost sm" id="btnExportCsv">导出 Flat File CSV</button>
                     <button class="btn ghost sm" id="btnPrecheck">上传前预校验</button>
                     <button class="btn ghost sm" id="btnCopyFields">复制为文本</button>
@@ -495,96 +586,26 @@
     </section>
 
     <!-- ── 数据采集 ── -->
-    <section class="view" data-view="capture">
-      <div class="pane-scroll">
-        <div class="pane-narrow">
-          <h2 class="sec">亚马逊商品数据采集</h2>
-          <p class="sub">不做服务端爬虫（会被反爬拦、且抓到的价格/评价未必与真实所见一致）。改用两条<b>用户侧</b>路径，输出同一份数据结构。</p>
-
-          <div class="card">
-            <h3>方式 A · 书签脚本（推荐，选择器来自实战项目）</h3>
-            <p class="hint">同一个书签<b>自适应两种页面</b>：在<b>商品详情页</b>点 → 抓单条完整数据（含五点/规格/BSR）；在<b>搜索结果页</b>点 → 一次抓整页商品（标题/价格/评分/评论数/ASIN），做竞品对比用这个最省事。</p>
-            <ol style="font-size:13px;color:var(--slate-700);padding-left:20px;line-height:1.9">
-              <li>把下面这个链接<b>拖到浏览器书签栏</b>（或右键复制，新建一个书签并粘贴到网址栏）</li>
-              <li>打开亚马逊的<b>商品详情页</b>，或搜一个词停在<b>搜索结果页</b></li>
-              <li>点这个书签 → 结构化数据进剪贴板</li>
-              <li>回到本页「方式 B」的框里粘贴 → 点「解析」</li>
-            </ol>
-            <div class="rowline" style="margin:12px 0">
-              <!-- 静态内容只放文字：图标由 renderBookmarklet() 从 ICONS 注册表一起注入（避免图形写两份） -->
-              <a class="btn primary" id="bmLink" href="#">抓取亚马逊商品</a>
-              <button class="btn ghost sm" id="bmCopy">复制书签脚本</button>
-            </div>
-            <details>
-              <summary style="cursor:pointer;font-size:12.5px;color:var(--slate-600)">查看脚本源码与选择器出处</summary>
-              <pre class="code" id="bmSrc" style="margin-top:10px"></pre>
-              <!-- 选择器清单原来是首屏一个紫色提示框：对第一次用的人全是 #productTitle 这种噪音，
-                   对想改脚本的人又应该紧挨着源码。放进同一个折叠块，两边都更合适。 -->
-              <div class="note info" style="margin-top:10px">
-                选择器合并自两个实战项目：<code>#productTitle</code>、<code>#feature-bullets</code> / <code>#productFactsDesktopExpander</code>、
-                <code>#productDescription</code>、<code>#productDetails_expanderTables_depth*Sections</code> + <code>.a-keyvalue.prodDetTable</code>、
-                <code>#bylineInfo</code>、<code>#landingImage</code> 与 <code>data-old-hires</code> 高清图。<code>/dp/(ASIN)</code> 正则同源。
-              </div>
-            </details>
-          </div>
-
-          <div class="card">
-            <h3>方式 B · 粘贴内容</h3>
-            <p class="hint">自动识别四种输入：书签脚本产出的 <b>JSON</b>（详情页或搜索结果页）、页面源码 <b>HTML</b>（右键"查看网页源代码"后全选复制，搜索结果页也认）、或纯文本。</p>
-            <label class="f"><span>粘贴框</span>
-              <textarea class="field" id="pasteBox" rows="9" placeholder='{"title":"...","bullets":["..."], ...} 或 {"kind":"search","items":[...]} 或 <html>...</html> 或纯文本'></textarea></label>
-            <div class="rowline">
-              <button class="btn primary sm" id="btnParse">解析</button>
-              <button class="btn ghost sm" id="btnClearPaste">清空</button>
-              <button class="btn ghost sm" id="btnExportProduct">导出 JSON</button>
-            </div>
-            <div class="hint" style="margin-top:6px">粘的是<b>搜索结果页</b>时，解析结果会变成「整页商品表」——可以直接整页送去多竞品对比。</div>
-            <div id="captureOut" style="margin-top:14px"></div>
-          </div>
-
-          <!-- 评论分析：书签脚本抓到的首屏评论在这里变成痛点/好评/疑问三张清单。
-               放在「方式 B」后面而不是新开一页：它是采集的**下游**，不是独立功能。 -->
-          <div class="card" id="vocCard" hidden>
-            <div class="card-h">
-              <h3>评论分析（VOC）</h3>
-              <span class="chip" id="vocSample">—</span>
-            </div>
-            <div id="vocOut"></div>
-          </div>
-
-          <!-- 同 ASIN 的历史：价格 / 星级 / 评论数 / BSR。少于 2 条就照实说"画不出趋势"。 -->
-          <div class="card" id="snapCard" hidden>
-            <div class="card-h">
-              <h3>这个 ASIN 的历史</h3>
-              <span class="chip" id="snapCount">—</span>
-            </div>
-            <div class="rowline" style="margin-bottom:8px">
-              <button class="btn sm primary" id="btnSnapSave">记一条快照</button>
-              <button class="btn ghost sm" id="btnSnapRefresh">刷新</button>
-              <span class="hint" id="snapMsg" style="margin:0"></span>
-            </div>
-            <div id="snapOut"></div>
-          </div>
-
-          <div class="card">
-            <h3>刚采集的数据</h3>
-            <p class="hint">采集结果会自动存进<b>本地产物</b>（浏览器 IndexedDB），刷新页面不丢；也可以在这里手动存一份快照。</p>
-            <div class="rowline">
-              <button class="btn sm" id="btnSaveCapture">保存当前采集结果</button>
-              <span id="captureSaved" class="hint" style="margin:0"></span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
+    
 
     <!-- ── 图片库 ── -->
-    <section class="view" data-view="library">
+        <!-- ── 我的产出（图片 + 记录，两套存储一个入口） ── -->
+    <section class="view" data-view="assets">
       <div class="pane-scroll">
         <div class="pane-wide">
-          <h2 class="sec">生图结果库</h2>
-          <p class="sub">这里列的是本机 <code>data/gen/</code> 里的真实文件 —— 关掉浏览器也还在，不依赖页面状态。<b>文件都留在你自己的机器上，没有任何上传。</b></p>
+          <header class="vhead">
+            <div class="vhead-main">
+              <h2 class="sec">我的产出</h2>
+              <p class="sub">两套存储、一个入口：<b>图片</b>在本机 <code>data/gen/</code>，关掉浏览器也还在；<b>记录</b>在浏览器 IndexedDB，可导出 JSON 带走。<b>都不上传，API Key 也不在里面。</b></p>
+            </div>
+          </header>
 
+          <div class="ftabs" id="assetsTabs" style="margin-bottom:14px">
+            <button data-atab="images" class="on">图片 · 本机文件</button>
+            <button data-atab="records">记录 · 浏览器 IndexedDB</button>
+          </div>
+
+          <div class="apane" data-apane="images">
           <div class="card">
             <div class="rowline">
               <button class="btn primary sm" id="btnLibRefresh">刷新列表</button>
@@ -610,6 +631,31 @@
               本地服务没在跑，所以看不到图片库。<b>图片本身没有丢</b> —— 启动 <code>node server.mjs</code> 后点「刷新列表」即可。
             </div>
             <div id="libGrid" class="lib-grid"></div>
+          </div>
+        
+          </div>
+
+          <div class="apane" data-apane="records" hidden>
+          <div class="card">
+            <div id="vaultStat" class="hint"></div>
+            <div class="rowline" style="margin-top:10px">
+              <button class="btn primary sm" id="btnVaultRefresh">刷新</button>
+              <button class="btn sm" id="btnVaultExport">导出全部（JSON）</button>
+              <button class="btn ghost sm" id="btnVaultImport">导入 JSON</button>
+              <button class="btn ghost sm" id="btnVaultClear">清空全部</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>历史记录</h3>
+            <p class="hint">按时间倒序，每类最多保留 60 条（超了淘汰最旧的）。导出后可以换台电脑导入。<br>
+              同一件商品抓过两次以上时，勾选两条 → <b>对比快照</b>，看对方改了哪些字段（标题 / 价格 / 五点 / 评分…）。
+              对比只比<b>你两次抓到的内容</b>，不猜改动原因。</p>
+            <div id="vaultDiffCtl" style="margin-bottom:8px"></div>
+            <div id="vaultList"></div>
+            <div id="vaultDiff"></div>
+          </div>
+        
           </div>
         </div>
       </div>
@@ -725,34 +771,7 @@
     </section>
 
     <!-- ── 本地产物 ── -->
-    <section class="view" data-view="vault">
-      <div class="pane-scroll">
-        <div class="pane-narrow">
-          <h2 class="sec">本地产物（浏览器里）</h2>
-          <p class="sub">采集到的竞品数据、算出来的图像方案、质检报告、覆盖度结果 —— 都存在<b>本机浏览器的 IndexedDB</b> 里，刷新/关页面都不会丢。产物可以导出成 JSON 带走，<b>但 API Key 不在里面</b>（密钥与产物刻意分开存）。</p>
-
-          <div class="card">
-            <div id="vaultStat" class="hint"></div>
-            <div class="rowline" style="margin-top:10px">
-              <button class="btn primary sm" id="btnVaultRefresh">刷新</button>
-              <button class="btn sm" id="btnVaultExport">导出全部（JSON）</button>
-              <button class="btn ghost sm" id="btnVaultImport">导入 JSON</button>
-              <button class="btn ghost sm" id="btnVaultClear">清空全部</button>
-            </div>
-          </div>
-
-          <div class="card">
-            <h3>历史记录</h3>
-            <p class="hint">按时间倒序，每类最多保留 60 条（超了淘汰最旧的）。导出后可以换台电脑导入。<br>
-              同一件商品抓过两次以上时，勾选两条 → <b>对比快照</b>，看对方改了哪些字段（标题 / 价格 / 五点 / 评分…）。
-              对比只比<b>你两次抓到的内容</b>，不猜改动原因。</p>
-            <div id="vaultDiffCtl" style="margin-bottom:8px"></div>
-            <div id="vaultList"></div>
-            <div id="vaultDiff"></div>
-          </div>
-        </div>
-      </div>
-    </section>
+    
 
     <!-- ── 设置 ── -->
     <section class="view" data-view="settings">
@@ -770,6 +789,23 @@
               <button class="btn ghost sm" id="btnRecheck">重新探测</button>
             </div>
             <pre class="code" id="healthOut" style="margin-top:10px">点「重新探测」查看本地服务能力。</pre>
+          </div>
+
+          <!-- Agent 轨迹：不新增视图，挂在诊断页里。目的是让"它拆了哪几步、哪步失败了"
+               能被看见 —— 没有这块，Agent 失败时用户只能看到一句"失败了"。 -->
+          <div class="card" id="agentCard">
+            <h3>Agent 运行轨迹</h3>
+            <p class="hint">把一句话拆成几步工具调用，逐条显示每步成没成、有没有降级、评审挑出了什么问题。<b>不配模型也能跑</b>（走确定性规则计划，只是覆盖面窄一些）。</p>
+            <label class="f"><span>任务</span>
+              <input class="in" id="agentGoal" placeholder="例如：帮我质检这条 listing 并看关键词覆盖">
+              <small>会用「文案与质检」页当前填的内容作为上下文；没填也能跑，只是结论会明说数据不足。</small></label>
+            <div class="rowline">
+              <button class="btn primary sm" id="btnAgentRun">运行</button>
+              <button class="btn ghost sm" id="btnAgentStop" disabled>停止</button>
+              <span class="hint" id="agentStatus" style="margin:0">还没运行</span>
+            </div>
+            <div id="agentSteps" class="agentsteps"></div>
+            <div id="agentHistory" class="agenthist"></div>
           </div>
 
           <div class="card">

@@ -1,0 +1,947 @@
+{
+  "version": 1,
+  "created": "2026-12-06T07:14:30.282Z",
+  "tasks": 40,
+  "points": 160,
+  "passed": 160,
+  "pass_rate": 1,
+  "p0_violations": 0,
+  "by_point": {
+    "verdict": {
+      "n": 42,
+      "ok": 42
+    },
+    "plan_hit": {
+      "n": 15,
+      "ok": 15
+    },
+    "p0": {
+      "n": 40,
+      "ok": 40
+    },
+    "steps": {
+      "n": 16,
+      "ok": 16
+    },
+    "source": {
+      "n": 10,
+      "ok": 10
+    },
+    "fallback": {
+      "n": 10,
+      "ok": 10
+    },
+    "no_bad_tool": {
+      "n": 9,
+      "ok": 9
+    },
+    "cause": {
+      "n": 10,
+      "ok": 10
+    },
+    "status": {
+      "n": 7,
+      "ok": 7
+    },
+    "check": {
+      "n": 1,
+      "ok": 1
+    }
+  },
+  "by_kind": {
+    "rules": {
+      "n": 15,
+      "ok": 15
+    },
+    "plan_reject": {
+      "n": 10,
+      "ok": 9
+    },
+    "exec_fail": {
+      "n": 8,
+      "ok": 2
+    },
+    "quality": {
+      "n": 7,
+      "ok": 3
+    }
+  },
+  "degraded_steps": 2,
+  "replanned_runs": 8,
+  "avg_cost_ms": 2,
+  "rows": [
+    {
+      "id": "T01",
+      "kind": "rules",
+      "goal": "帮我质检这条 listing",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 13
+    },
+    {
+      "id": "T02",
+      "kind": "rules",
+      "goal": "这条 listing 有没有合规问题",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 3,
+      "confidence": null,
+      "cost_ms": 6
+    },
+    {
+      "id": "T03",
+      "kind": "rules",
+      "goal": "帮我过一遍上传前预校验",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T04",
+      "kind": "rules",
+      "goal": "看看关键词覆盖够不够",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "mine_keywords",
+        "analyze_coverage"
+      ],
+      "statuses": {
+        "k1": "ok",
+        "k2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 30,
+      "confidence": null,
+      "cost_ms": 5
+    },
+    {
+      "id": "T05",
+      "kind": "rules",
+      "goal": "挖一下高频词",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "mine_keywords",
+        "analyze_coverage"
+      ],
+      "statuses": {
+        "k1": "ok",
+        "k2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 30,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T06",
+      "kind": "rules",
+      "goal": "关键词够不够，漏了哪些",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "mine_keywords",
+        "analyze_coverage"
+      ],
+      "statuses": {
+        "k1": "ok",
+        "k2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 17,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T07",
+      "kind": "rules",
+      "goal": "帮我出图",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "extract_subject",
+        "plan_image_pack"
+      ],
+      "statuses": {
+        "i1": "ok",
+        "i2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 0,
+      "confidence": 0.425,
+      "cost_ms": 17
+    },
+    {
+      "id": "T08",
+      "kind": "rules",
+      "goal": "生成主图提示词",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "extract_subject",
+        "plan_image_pack"
+      ],
+      "statuses": {
+        "i1": "ok",
+        "i2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 0,
+      "confidence": 0.425,
+      "cost_ms": 5
+    },
+    {
+      "id": "T09",
+      "kind": "rules",
+      "goal": "检查一下，顺便看关键词覆盖",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload",
+        "mine_keywords",
+        "analyze_coverage"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "k1": "ok",
+        "s2": "ok",
+        "k2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 35,
+      "confidence": null,
+      "cost_ms": 3
+    },
+    {
+      "id": "T10",
+      "kind": "rules",
+      "goal": "质检并生成图片规划",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload",
+        "extract_subject",
+        "plan_image_pack"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "i1": "ok",
+        "s2": "ok",
+        "i2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 3,
+      "confidence": null,
+      "cost_ms": 4
+    },
+    {
+      "id": "T11",
+      "kind": "rules",
+      "goal": "lint 一下这条 listing",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T12",
+      "kind": "rules",
+      "goal": "审一下这个标题有没有问题",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 3,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T13",
+      "kind": "rules",
+      "goal": "覆盖率如何",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "mine_keywords",
+        "analyze_coverage"
+      ],
+      "statuses": {
+        "k1": "ok",
+        "k2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 30,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T14",
+      "kind": "rules",
+      "goal": "帮我把这条 listing 过一遍质检",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 3,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T15",
+      "kind": "rules",
+      "goal": "check 一下合规",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T16",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "幻觉工具名（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T17",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "依赖成环（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T18",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "超步数 13（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T19",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "缺必填 text（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T20",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "反问不是终点（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T21",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "模型没给 JSON（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T22",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "参数类型错（不做强转）（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T23",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "id 重复（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T24",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "依赖不存在（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T25",
+      "kind": "plan_reject",
+      "goal": "随便说点啥",
+      "note": "听不懂且无模型（不硬凑计划）",
+      "ok": false,
+      "stage": "plan",
+      "plan_source": "none",
+      "tools": [],
+      "statuses": {},
+      "cause": "plan_invalid",
+      "replan": 0,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T26",
+      "kind": "exec_fail",
+      "goal": "帮我质检这条 listing",
+      "note": "工具抛错，有同类替身但不该顶替下游",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "failed",
+        "s2": "skipped"
+      },
+      "cause": "tool_error",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T27",
+      "kind": "exec_fail",
+      "goal": "挖一下高频词",
+      "note": "挖词工具抛错 → 无同类替身；下游覆盖度跳过",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "mine_keywords",
+        "analyze_coverage"
+      ],
+      "statuses": {
+        "k1": "failed",
+        "k2": "skipped"
+      },
+      "cause": "tool_error",
+      "replan": 0,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T28",
+      "kind": "exec_fail",
+      "goal": "帮我质检这条 listing",
+      "note": "单步计划 + 工具抛错 → 同类替身接管；但判断类只有一步，Critic 仍判交付不足",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "model",
+      "tools": [
+        "lint_listing"
+      ],
+      "statuses": {
+        "s1": "degraded"
+      },
+      "cause": "quality_gap",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T29",
+      "kind": "exec_fail",
+      "goal": "看看关键词覆盖够不够",
+      "note": "上游挂 → 下游跳过，不带半截数据跑",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "mine_keywords",
+        "analyze_coverage"
+      ],
+      "statuses": {
+        "k1": "failed",
+        "k2": "skipped"
+      },
+      "cause": "tool_error",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T30",
+      "kind": "exec_fail",
+      "goal": "帮我质检这条 listing",
+      "note": "超时按 tool_error 处理并重试一次",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "failed",
+        "s2": "skipped"
+      },
+      "cause": "tool_error",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T31",
+      "kind": "exec_fail",
+      "goal": "帮我质检这条 listing",
+      "note": "第二步失败且无下游 → 同类替身接管，第一步不受影响",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "degraded"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T32",
+      "kind": "exec_fail",
+      "goal": "帮我质检这条 listing",
+      "note": "第一次抛错、重试成功",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T33",
+      "kind": "exec_fail",
+      "goal": "帮我质检这条 listing",
+      "note": "重试一次仍失败 → 如实上报",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "failed",
+        "s2": "skipped"
+      },
+      "cause": "tool_error",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T34",
+      "kind": "quality",
+      "goal": "帮我质检这条 listing",
+      "note": "判断类只有一步",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "model",
+      "tools": [
+        "mine_keywords"
+      ],
+      "statuses": {
+        "s1": "ok"
+      },
+      "cause": "quality_gap",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T35",
+      "kind": "quality",
+      "goal": "帮我质检这条 listing",
+      "note": "两步且带证据 → 通过",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "model",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 2,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T36",
+      "kind": "quality",
+      "goal": "帮我质检这条 listing",
+      "note": "判断类却一步判断都没有（无证据）",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "model",
+      "tools": [
+        "plan_image_pack",
+        "match_template"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "quality_gap",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": 0.525,
+      "cost_ms": 2
+    },
+    {
+      "id": "T37",
+      "kind": "quality",
+      "goal": "帮我质检这条 listing",
+      "note": "空文案：没有可质检的内容 → 不编计划（如实说听不懂）",
+      "ok": false,
+      "stage": "plan",
+      "plan_source": "none",
+      "tools": [],
+      "statuses": {},
+      "cause": "plan_invalid",
+      "replan": 0,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T38",
+      "kind": "quality",
+      "goal": "帮我出图",
+      "note": "生成类不强制证据",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "extract_subject",
+        "plan_image_pack"
+      ],
+      "statuses": {
+        "i1": "ok",
+        "i2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 0,
+      "confidence": 0.425,
+      "cost_ms": 1
+    },
+    {
+      "id": "T39",
+      "kind": "quality",
+      "goal": "帮我质检这条 listing",
+      "note": "两步都在挖词，没有判断",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "model",
+      "tools": [
+        "mine_keywords",
+        "mine_keywords"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "quality_gap",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T40",
+      "kind": "quality",
+      "goal": "帮我质检这条 listing",
+      "note": "模型返回空字符串 → 规则接管",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    }
+  ],
+  "failures": []
+}

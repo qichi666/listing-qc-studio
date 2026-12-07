@@ -364,6 +364,9 @@ async function main() {
 /** 单站采集 + 合并 + 写盘。失败（空快照）沿用原来的 finish(2) 退出码，默认路径话术不变。 */
 async function collectSite(siteArg, { FX, outDir, now, started, multi, resolved, rootToGroup, overlayNotes }) {
   const site = normalizeSite(siteArg);
+  // 🔴 本站的采集起点。history 摘要里的 elapsedMs 用它算 —— history 文件是**按站**写的，
+  //    所以耗时也必须按站算；用整轮 started 会把上一站的耗时算进这一站。
+  const siteStarted = Date.now();
   // 站点文件名：单站（默认）保持 latest.json；多站点才带站点后缀。
   const latestFile = join(outDir, multi ? `latest-${site}.json` : "latest.json");
   const histDir = multi ? join(outDir, "history", site) : join(outDir, "history");
@@ -622,7 +625,24 @@ async function collectSite(siteArg, { FX, outDir, now, started, multi, resolved,
   //    「单份 < 40KB」的防膨胀上限 —— 104 份会从 3.6MB 变成 6.5MB。
   //    这份文件只给机器读（趋势/对比/ASIN 监控），没有可读性需求；
   //    可读的那份是 latest.json，两者不要混为一谈。
-  writeAtomic(histFile, `${JSON.stringify(digestOf(snap))}\n`);
+  //
+  // 🔴 C8：摘要再合并三个**顶层标量**（预算初值 / 已用 / 本轮耗时）。
+  //    为什么要在写入处合并、而不是改 digestOf()：
+  //      digestOf() 的签名被 tools/keywords-selftest.mjs 依赖（它直接断言投影形状），
+  //      改它就是改契约；而这三个数是**采集过程**的账，不是**快照**的属性 ——
+  //      快照里没有"这次花了多少预算"这个概念。合并在写入处，两边都不受影响。
+  //    为什么预算要记"初值 + 已用"两个数：
+  //      `budget` 会被逐次 --，写进产物时它已经是 0 —— 只存它等于永远存 0（比没有更误导）。
+  //      差值（初值 - 剩余）才是真正发出去的请求数，任何人都能手算对账。
+  //    🔴 历史兼容：现存 3 个历史文件没有这三个字段 → 读侧一律 `?? null`，
+  //       **零迁移、零回填、不回写历史文件**（回写 = 为迁就新代码去改旧事实）。
+  const histDigest = {
+    ...digestOf(snap),
+    budgetPlanned,
+    budgetUsed: Math.max(0, budgetPlanned - budget),
+    elapsedMs: Math.max(0, Date.now() - siteStarted),
+  };
+  writeAtomic(histFile, `${JSON.stringify(histDigest)}\n`);
 
   // 只留最近 HISTORY_KEEP 份（两年）。**按 (日期, 序号) 排序**，不靠 mtime：
   // 纯字符串排序会把 `-10` 排在 `-2` 前面，保留窗口边界上会删错。

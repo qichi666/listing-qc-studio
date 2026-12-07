@@ -22,9 +22,10 @@
 
 import {
   matchTemplate, diagnoseConversionDriver, buildStyleLock, composePrompt,
-  composeImg2ImgPrompt, planImagePack, auditPlan, detectCategory, TEMPLATES,
+  composeImg2ImgAttempt, planImagePack, auditPlan, detectCategory, TEMPLATES,
   ANGLES, SHOTS, FIGURE_SPEC, infoArchitecture, figureForTemplate,
-  RATIO_PIXELS,
+  RATIO_PIXELS, extractSubject, buildImg2ImgScene, pickImageRoute,
+  IMG2IMG_USAGE_CONTRAST,
 } from "./prompt-engine.js";
 import { probeServer, postChat, generateImage, callVision, callLLM, hasImageKey, getConfig } from "./api.js";
 
@@ -155,180 +156,76 @@ export function parseRatio(message) {
   return { ratio: "1:1", size: RATIO_PIXELS["1:1"], explicit: false, scope: "none" };
 }
 
-/* ─────────────── 从一句话里抠出「产品主体」 ───────────────
- * 为什么值得单独写一段、而不是 `replace` 一把梭：
- * 主体会被拼进每一张图的 Prompt（"Subject and scene: ___"），抽脏了 14 张图全脏。
- * 之前用一串顺序 replace，会把 "帮我给这款宠物自动喂食器做一整套主图和详情页，走痛点驱动"
- * 抽成 "给这款宠物自动喂食器一整套和，走痛点驱动" —— 连风格指令都被当成了产品名。
- * 现在的做法是三步：先从句里挑出「不是风格指令」的那一句 → 再切掉图类型之后的部分 → 最后剥噪声前后缀。
- */
-
-/** 图类型 / 平台词：出现在它之后的内容都不属于产品名 */
-const IMG_TOKEN = /(白底主图|白底图|主图|详情页|A\+|信息图|场景图|氛围图|社媒图|小红书图|小红书|TikTok图|买家秀|爆炸图|包装图|平铺图|微距图|细节图|多角度图|海报|banner|图片|图(?![一-龥]))/i;
+/* ─────────────────────── 事件契约（产出方与消费方共用一份） ─────────────────────── */
 
 /**
- * 🔴 英文图类型词。
- * 跨境场景里用户**大量直接写英文**（"make a product photo for wireless earbuds"），
- * 而原来整套抽取逻辑（IMG_TOKEN / STYLE_CLAUSE / NOISE_*）**全是中文模式**：
- * 英文指令词不在噪声表里 → 整句话被当成产品名。
- * 这直接导致产品位写着 "make me a product photo for wireless bluetooth earbuds"。
+ * usage 事件的成本三态 → 展示文本。
+ *
+ * 🔴 为什么是三态而不是两态：
+ *    原来的口径是 `cost ?? 0` —— 把「上游没返回成本」渲染成 $0.0000，
+ *    跟「真花了 0 块」**不可区分**：用户以为没花钱，实际服务端可能已经扣了钱。
+ *    三态：
+ *      · number          → 照实显示（$0.1234）
+ *      · null            → 明确未知（成本未返回）
+ *      · undefined / 无  → 压根没有 usage 信息，整行不显示（见 hasUsageRow）
+ *
+ * @param {number|null|undefined} cost
+ * @returns {string}
  */
-const IMG_TOKEN_EN = /\b(white ?background|main image|hero image|product photo|product shot|product image|lifestyle (?:photo|shot|image)|detail page|listing image|infographic|poster|banner|mockup|render|picture|image|photo|shot)\b/i;
-
-/**
- * 🔴 英文语序陷阱："a product photo **of / for** X" —— 产品在**图类型之后**。
- * 中文习惯是「X + 图类型」，直接沿用 `slice(0, 图类型位置)` 会把产品名整段切掉。
- * 所以必须**先**识别 of/for 结构，取后半段当候选。
- */
-const IMG_FOR_OF = /(?:photos?|images?|pictures?|shots?|renders?|visuals?|mockups?)\s+(?:of|for)\s+(.+)$/i;
-
-/** 风格 / 驱动 / 规格指令从句的识别词（命中即认为这句不是产品名） */
-const STYLE_CLAUSE = /(痛点|情绪|视觉|风格|调性|氛围|高级|简约|ins风|北欧|日系|复古|科技感|促销|节日|圣诞|黑五|Prime|大促|走.{0,6}驱动|驱动型|对比|偏冷|偏暖|干净|留白)/i;
-/**
- * 英文风格从句。
- * ⚠️ 刻意**不收** `tech` / `clean` 这类词 —— 它们太容易出现在正常品名里
- * （"Tech Organizer" / "Clean Brush"），收进来会把产品名当风格句过滤掉。
- */
-const STYLE_CLAUSE_EN = /\b(pain[- ]?point|visual|emotional|emotion|aesthetic|style|vibe|mood|premium|luxury|minimal(?:ist)?|scandinavian|nordic|japandi|vintage|retro|sale|promo|christmas|black friday|prime day|driven|moody|vibrant)\b/i;
-
-/** 噪声：反复剥到不再变化为止（`+` 让相邻噪声一次剥干净）
- *  🔴 顺序敏感：必须先剥「给/把」再剥「我」。
- *     否则 "给我们的硅胶婴儿餐盘" 会被 `给我` 抢先吃掉，剩成 "们的硅胶婴儿餐盘"（踩过）。
- *     去掉裸 `给我`，改成 给→我 两轮剥，`我们的` 也就能整体剥掉。
- */
-const NOISE_LEAD = [
-  /^(?:帮我|帮忙|请|麻烦|我想|我要|我需要|可以|能不能|可不可以|你好|你|下|然后|接着)+/,
-  /^(?:给|把|对|用|按照|按|基于|参考|针对|为)+/,
-  /^(?:这款|这个|这一款|这|一款|一个|一种|这种|我们的|我们|我的|我家|本款|该款|这款产品|产品|此款|此|那款|那个|我|们)+/,
-  /^(?:是|就是|为|叫做|叫|有)+/,
-  /^(?:做|生成|设计|画|制作|搞|弄|写|输出|来|出|要|需要|重新|再|拍)+/,
-];
-/**
- * 英文前导指令词（顺序同理：先剥长短语，再剥冠词/介词）
- * 🔴 组后必须带 `\b`：否则 "do" 会把 "dog harness" 啃成 "g harness"、
- *    "the" 会把 "theory book" 啃成 "ory book"（踩过）。
- */
-const NOISE_LEAD_EN = [
-  /^(?:please|pls|hey|hi|hello|can you|could you|would you|i'?d like|i would like|i want|i need|help me|give me|show me|make me|come up with|generate|create|design|draw|render|produce|build|make|do)+\b[\s,]*/i,
-  /^(?:a|an|the|some|one|of|for|about|with|on|to|in|my|our|your|its)+\b[\s,]*/i,
-  /^(?:product|item|listing|ecommerce|e-?commerce|amazon|shop|store)+\b[\s,]*/i,
-];
-/** 尾部动词（"…餐盘出一套"剥完量词后会剩个"出"） */
-const NOISE_VERB_TAIL = /(?:做|生成|设计|画|制作|搞|弄|写|输出|出|拍|来|再|重新|要|需要)+$/;
-/** 尾部营销形容词（"…做一张爆款主图" 会剩个 "爆款"） */
-const NOISE_ADJ_TAIL = /(?:爆款|爆品|热销|新款|大牌|高级感|高级|质感|大片感|大片|氛围感|简约|精品|同款|吸睛|亮眼|带感)+$/;
-/** 尾部量词短语（"…做一整套" / "…出 3 张"） */
-const NOISE_QUANT_TAIL = /(?:做|生成|设计|画|制作|搞|弄|写|输出|拍|来|再|重新)?(?:一|两|三|四|五|六|几|\d+)?(?:整|全)?(?:套|张|个|份|组|版)(?=$)/;
-/** 英文尾部收尾语 —— ⚠️ 刻意不收 set/pack/bundle：它们是正常品名（"gift set" / "3-pack"） */
-const NOISE_VERB_TAIL_EN = /(?:\b(?:for me|please|thanks|asap|right now|directly|now|images?|photos?|pictures?|shots?|renders?)\b[\s,]*)+$/i;
-const NOISE_ADJ_TAIL_EN = /(?:\b(?:premium|high[- ]end|luxury|viral|best[- ]selling|trendy|aesthetic)\b[\s,]*)+$/i;
-const NOISE_QUANT_TAIL_EN = /(?:\b(?:a|one|two|three|four|five|six|\d+)?\s?(?:full|whole|complete|entire)?\s?(?:sets?|bundles?)\b)$/i;
-const NOISE_EDGE = /^[的，,。.、:：;；!！?？\s"'“”‘’「」【】()（）]+|[的，,。.、:：;；!！?？\s"'“”‘’「」【】()（）]+$/g;
-
-/** 以「风格副词 + 风格词」开头的从句 = 纯风格指令（"走视觉驱动" / "要高级感"），不是产品名 */
-const STYLE_ONLY_LEAD = /^(?:走|要|偏|偏向|用|更|保持|按|做成)/;
-const STYLE_ONLY_LEAD_EN = /^(?:go|goes|use|used|make it|keep it|be|with a|in a|in an|using)\b/i;
-
-/**
- * 🔴 用于「整句是否只有图类型词」的**严格版** token（去掉裸 `图`）。
- * 裸 `图` 只该用来**截断**（"…产品图"），不能用来判空 ——
- * 否则 "图钉"/"图书架" 这类品名会被自己的第一个字误判成无产品。
- */
-const IMG_TOKEN_STRICT = /(白底主图|白底图|主图|详情页|A\+|信息图|场景图|氛围图|社媒图|小红书图|小红书|TikTok图|买家秀|爆炸图|包装图|平铺图|微距图|细节图|多角度图|海报|图片|banner)/i;
-
-/** 图类型前置标签（"主图：X" / "main image: X"）—— 切标签而不是整体丢弃 */
-const LABEL_ZH = /^[^：:]{0,8}(?:主图|详情页|场景图|氛围图|信息图|爆炸图|包装图|平铺图|微距图|海报)\s*[：:]\s*/;
-const LABEL_EN = /^[a-z ]{0,24}?\b(?:main image|hero image|product photo|product image|product shot|detail page|banner|poster)\b\s*[:：-]\s*/i;
-
-/** 噪声剥离 + 判定。`truncated` 表示这段是被「图类型」截断过的（残渣需额外检查） */
-function cleanCore(input, truncated) {
-  let s = String(input || "");
-  // 🔴 `orig` 是噪声剥离**之前**的原文。
-  //    纯风格句判定必须看原文 —— 尾部形容词会被 NOISE_ADJ_TAIL_EN 先剥掉，
-  //    "go premium" 剥完只剩 "go"、"make it look premium" 只剩 "it look"，就再也认不出来了（踩过）。
-  const orig = s;
-  for (let i = 0; i < 8; i++) {
-    const before = s;
-    for (const re of NOISE_LEAD) s = s.replace(re, "");
-    for (const re of NOISE_LEAD_EN) s = s.replace(re, "");
-    s = s.replace(NOISE_VERB_TAIL, "").replace(NOISE_ADJ_TAIL, "").replace(NOISE_QUANT_TAIL, "");
-    s = s.replace(NOISE_VERB_TAIL_EN, "").replace(NOISE_ADJ_TAIL_EN, "").replace(NOISE_QUANT_TAIL_EN, "");
-    s = s.replace(NOISE_EDGE, "").trim();
-    if (s === before) break;
-  }
-  s = s.replace(NOISE_EDGE, "").trim();
-
-  // 🔴 少于 2 个字符 = 抽取失败（"出" / "一张" 这种不是产品名）。
-  //    宁可返回空、由调用方兜底，也不要把半截垃圾拼进 14 张图的 Prompt。
-  if (s.length < 2) return "";
-
-  // 纯风格指令从句（"走视觉驱动" / "go premium"）—— 收窄判定：必须以风格副词起头 + 含风格词。
-  // 收窄是为了不误杀带风格词的品名（如"氛围灯"）。
-  // ⚠️ 用 `orig`（剥噪声前）判，不能用剥完的 `s`。
-  if (STYLE_ONLY_LEAD.test(orig) && STYLE_CLAUSE.test(orig)) return "";
-  if (STYLE_ONLY_LEAD_EN.test(orig) && STYLE_CLAUSE_EN.test(orig)) return "";
-
-  // 🔴 被图类型截过 → 再检查剩下的残渣是不是纯风格/数量词。
-  //    用来挡 "做一张促销海报 banner，走视觉驱动" 这类**根本没有产品名**的输入
-  //    （截完剩 "一张促销"，看着像主体，其实是残渣）。
-  //    只在「截过」时才判，避免误杀本身带风格词的品名（如"氛围灯"）。
-  if (truncated) {
-    const residue = s
-      .replace(/[的了和与及、，,。.\s]/g, "")
-      .replace(/(?:一|两|三|四|五|六|几|\d+)/g, "")
-      .replace(/(?:整|全|张|个|套|份|组|版)/g, "")
-      .replace(new RegExp(STYLE_CLAUSE.source.replace(/^\/|\/i$/g, ""), "gi"), "")
-      .replace(new RegExp(STYLE_CLAUSE_EN.source.replace(/^\/|\/i$/g, ""), "gi"), "");
-    if (residue.length < 2) return "";
-  }
-  return s;
-}
-
-/** 把单个从句清洗成候选主体；洗不出有意义的东西就返回 "" */
-function cleanCandidate(clause) {
-  let s = String(clause || "");
-
-  // ① 英文 of/for 语序优先：「a product photo for wireless earbuds」→ 取后半段
-  const fo = IMG_FOR_OF.exec(s);
-  if (fo) return cleanCore(fo[1], false);
-
-  // ② 🔴 整句除图类型词外别无他物（"hero image" / "主图" / "make me a product photo"）
-  //    → 这是**没有产品名**，必须在这里判掉。
-  //    否则尾部那个 "image" 会被 NOISE_VERB_TAIL_EN 当收尾语吃掉，残下 "hero" 冒充主体（踩过）。
-  const g = (re) => new RegExp(re.source, re.flags.replace("i", "") + "gi");
-  const noImg = s.replace(g(IMG_TOKEN_STRICT), " ").replace(g(IMG_TOKEN_EN), " ");
-  if (!cleanCore(noImg, false)) return "";
-
-  // ③ 「产品名 + 图类型」语序：切掉图类型之后的部分
-  const m = s.match(IMG_TOKEN) || s.match(IMG_TOKEN_EN);
-  const truncated = !!(m && m.index > 0);
-  if (truncated) s = s.slice(0, m.index);
-
-  // ④ 图类型在开头（"主图：X" / "main image: X"）→ 切前导标签，而不是整体丢弃
-  s = s.replace(LABEL_ZH, "").replace(LABEL_EN, "");
-
-  return cleanCore(s, truncated);
+export function formatUsageCost(cost) {
+  if (typeof cost === "number" && Number.isFinite(cost)) return `$${cost.toFixed(4)}`;
+  return "成本未返回";
 }
 
 /**
- * 抽出产品主体。
- * 🔴 逐句尝试（不是只挑一句就定案）："帮我出一张白底主图，产品是无线蓝牙耳机" 里
- *    前半句洗完是空的，必须能退到后半句。全部失败返回 ""，由调用方给占位符。
+ * usage 行要不要显示。
+ * 🔴 只有 cost **字段不存在**（undefined）才整行隐藏：连"耗时 + 备注"都没有的一行是噪声。
+ *    cost === null 是"有 usage、但成本未知" —— 那是**有信息量**的，必须显示。
+ *
+ * @param {{cost?: number|null, duration_ms?: number, note?: string}|null|undefined} usage
+ * @returns {boolean}
  */
-export function extractSubject(message) {
-  const raw = String(message || "").trim();
-  if (!raw) return "";
+export function hasUsageRow(usage) {
+  return Boolean(usage) && usage.cost !== undefined;
+}
 
-  const clauses = raw.split(/[，,。.；;！!？?\n]+/).map((s) => s.trim()).filter(Boolean);
-  const plain = clauses.filter((c) => !STYLE_CLAUSE.test(c) && !STYLE_CLAUSE_EN.test(c));
-  const queue = [...(plain.length ? plain : clauses)].sort((a, b) => b.length - a.length);
+/**
+ * degraded 事件（"流程跑完了，但有一环没跑成"）的字段契约。
+ *
+ * 🔴 与 error_message 的区别不是措辞，是**用户该做什么**：
+ *    error_message = 整轮失败 → 红色；degraded = 少了一环 → 中性。
+ *    例如：Prompt 已经产出并发出去了，只是没配图片 API Key 所以没出图 ——
+ *    这时候报 error 会让用户把已经拿到的 Prompt 一起丢掉。
+ *
+ * @param {{content?: string, reason?: string}} ev
+ * @returns {{content: string, reason: string}}
+ */
+export function normalizeDegraded(ev = {}) {
+  const content = typeof ev.content === "string" && ev.content.trim() ? ev.content.trim() : "部分环节未完成";
+  const reason = typeof ev.reason === "string" ? ev.reason.trim() : "";
+  return { content, reason };
+}
 
-  for (const c of queue) {
-    const got = cleanCandidate(c);
-    if (got) return got.slice(0, 120);
-  }
-  // 纯风格指令（"做一张促销海报，走视觉驱动"）没有产品名 → 返回空，让调用方兜底
-  return "";
+/**
+ * 图生图这一轮的 usage 事件。
+ *
+ * 🔴 cost 必须是 **null**，不能是 0：识图是**服务端代理**调的，本地拿不到真实花费。
+ *    写 0 等于对外宣称"这次没花钱"，与服务端实际的计费对不上（界面在说假话）。
+ *    null 在前端渲染成「成本未返回」，真实成本以服务端 usage 事件为准。
+ *
+ * 🔴 为什么抽成纯函数：这条契约（cost 到底是 null 还是数字）是跨端的，
+ *    抽出来才能在 Node 里直接断言 —— 写在 emit 调用点就只能靠 grep 源码。
+ *
+ * @param {number} durationMs 本轮耗时（毫秒）
+ * @returns {{type: string, cost: null, duration_ms: number, note: string}}
+ */
+export function img2imgUsageEvent(durationMs = 0) {
+  return {
+    type: "usage",
+    cost: null,
+    duration_ms: durationMs,
+    note: "识图由服务端代理，成本以服务端 usage 事件为准",
+  };
 }
 
 /* ─────────────────────── 本地一轮（离线可用） ─────────────────────── */
@@ -336,7 +233,7 @@ export function extractSubject(message) {
 /**
  * 完全本机执行的编排：不发起任何网络请求（除非配置了图片 key 且用户要求出图）。
  */
-export function runLocalTurn({ message, attachment, onEvent, pack = false, explicitTemplateId = null } = {}) {
+export function runLocalTurn({ message, attachment, vision = null, referenceAttached = true, onEvent, pack = false, explicitTemplateId = null } = {}) {
   const emit = (ev) => onEvent && onEvent(ev);
   const t0 = Date.now();
   // 🔴 抽不出主体时给占位符，而不是把整句话当主体拼进 Prompt。
@@ -413,11 +310,19 @@ export function runLocalTurn({ message, attachment, onEvent, pack = false, expli
   emit({ type: "tool_result", name: "build_campaign_style_lock", content: styleLock.slice(0, 300) + " …" });
 
   // ⑤ 组装
-  const packPlan = wantPack
+  // 🔴 路由（唯一判定在 prompt-engine 的 pickImageRoute）：
+  //    带参考图 → 必须走图生图（composeImg2ImgPrompt）。
+  //    之前这里无条件用 composePrompt，于是**离线**路径下带附件的请求
+  //    会拿到一段"从零描述产品"的文生图 Prompt，而参考图同时被送给了生图接口 ——
+  //    模型收到的指令与图片互相矛盾，结果是重新设计一个产品（最贵的失败）。
+  const route = pickImageRoute({ attachment });
+  const packPlan = wantPack && route === "txt2img"
     ? planImagePack({ subject, driver: driver.driver, styleLock, pack: "pdp", amazonMain, heroRatio, pdpRatio })
     : null;
 
-  const single = wantPack ? packPlan.items[0] : composePrompt({
+  // 文生图组装参数（**只算一次**）：图生图被拒时要退回这条路径，退回时必须用同一套口径，
+  // 否则"有参考图"与"没参考图"会产出两份不同的 Prompt，用户对不上账。
+  const txt2imgArgs = {
     subject,
     templateId: m.id,
     // 🔴 图型由**选中的模板**决定（TEMPLATE_FIGURE 里 25 个模板都有归属）。
@@ -432,7 +337,40 @@ export function runLocalTurn({ message, attachment, onEvent, pack = false, expli
     headline: "",
     purpose: `${tpl.name}`,
     includePlatformReserve: /国内|淘宝|天猫|京东/.test(message),
-  });
+  };
+
+  // 🔴 图生图：图型能不能靠改原图做出来，由**当轮匹配到的模板**决定（不是写死 lifestyle-scene）。
+  //    信息图/尺寸图/多角度网格/包装这类图型靠"改原图"做不出来 ——
+  //    文字与标注必须重绘、网格必须与原图逐格对齐，硬做只会产出"看着像但不是那个图型"的图。
+  //    此时**改走文生图**并把原因说清楚；绝不把空 Prompt 当正常 Prompt 往下走，
+  //    也绝不偷偷换成 lifestyle-scene 然后让用户以为"信息图已经改好了"。
+  const attempt = route === "img2img"
+    ? composeImg2ImgAttempt({
+      target: message,
+      // 🔴 场景描述的优先级：识图结果（服务端才有）→ 用户话里的主体 → "new environment"。
+      //    识图失败只影响**这一段文字**，不影响"要不要把参考图送上去"（那是 route 的事）。
+      //    离线路径拿不到 vision，自然退到主体。
+      scene: buildImg2ImgScene({ visionRaw: vision?.raw, visionAnalysis: vision?.analysis, message }),
+      styleLock,
+      templateId: m.id,
+      sizeRatio: size,
+      category: cat.category,
+      // 上游到底收不收参考图（服务端按配置判定）。false 时 Prompt 换成"无参考图"措辞，
+      // 否则就是给模型下一条它无法执行的命令。
+      referenceAttached,
+    })
+    : null;
+  if (attempt?.rejected) {
+    emit({
+      type: "degraded",
+      content: `「${tpl.name}」这个图型不能靠改原图做出来（${attempt.reason}），已改走文生图 —— 参考图不参与生成。`,
+      reason: attempt.reason,
+    });
+  }
+
+  const single = route === "img2img"
+    ? (attempt.rejected ? composePrompt(txt2imgArgs) : attempt.built)
+    : (wantPack ? packPlan.items[0] : composePrompt(txt2imgArgs));
 
   emit({ type: "tool_call", name: "compose_prompt", input: {} });
   emit({
@@ -453,12 +391,19 @@ export function runLocalTurn({ message, attachment, onEvent, pack = false, expli
     type: "usage",
     cost: 0,
     duration_ms: Date.now() - t0,
-    note: "本地编排，未调用任何模型 API（成本 0）",
+    // 🔴 口径要窄：这一步确实没调模型，但同一轮里可能有识图（服务端）。
+    //    原来写「未调用任何模型 API」—— 识图 429 的那一轮，这句话就是假的。
+    note: "规则编排：未调用生图/对话模型（成本 0）",
   });
 
   return {
     subject, templateId: m.id, template: tpl, match: m, driver, category: cat,
     styleLock, single, packPlan, audit, wantGenerate, size, ratio, amazonMain, heroRatio, pdpRatio,
+    // 🆕 路由与"图生图是否被拒"要给调用方（服务端要据此决定：发什么 mode、拿哪段 Prompt）。
+    //    以前服务端自己再判一次，于是"界面显示的 Prompt"与"实际发出去的 Prompt"能不一致。
+    route,
+    img2imgRejected: Boolean(attempt?.rejected),
+    img2imgReason: attempt?.rejected ? attempt.reason : "",
   };
 }
 
@@ -652,7 +597,10 @@ export async function generateOne({ prompt, size, imageKey, onEvent, signal }) {
       type: "file_output",
       url: r.url,
       filename: r.filename,
-      description: `${r.mode} · ${shownRatio} · ${((r.elapsedMs || Date.now() - t0) / 1000).toFixed(1)}s`,
+      ready: r.ready,
+      readyUrl: r.readyUrl || null,
+      reviewReasons: r.reviewReasons || [],
+      description: `${r.mode} · ${shownRatio} · ${((r.elapsedMs || Date.now() - t0) / 1000).toFixed(1)}s${r.ready === false ? " · 待复核" : " · 可直用"}`,
     });
     return r;
   } catch (e) {
@@ -706,14 +654,20 @@ export async function runImg2ImgTurn({ message, attachment, onEvent, signal }) {
 
   const { size } = parseRatio(message);
   const styleLock = buildStyleLock({});
-  const built = composeImg2ImgPrompt({
+  // 🔴 与服务端走**同一个**尝试函数（composeImg2ImgAttempt）：
+  //    判定"这个图型能不能靠改原图做出来"只有一份实现，两端不会给出两种答案。
+  //    这条路径固定用 lifestyle-scene（用户没说要哪种图型，只说"改改这张图"），
+  //    它天然支持换背景 → 不会被拒。
+  const attempt = composeImg2ImgAttempt({
     target: message,
-    scene: vision?.analysis?.summary || extractSubject(message) || "new environment",
+    // 🔴 场景描述只有这一份实现（buildImg2ImgScene），服务端也是同一份 ——
+    //    以前浏览器端与服务端各写一遍、优先级还不一样，同一张参考图会得到两种场景描述。
+    scene: buildImg2ImgScene({ visionRaw: vision?.raw, visionAnalysis: vision?.analysis, message }),
     styleLock,
     templateId: "lifestyle-scene",
-    figure: "scene",
     sizeRatio: size,
   });
+  const built = attempt.built;
   emit({
     type: "ai_response",
     content: [
@@ -724,13 +678,31 @@ export async function runImg2ImgTurn({ message, attachment, onEvent, signal }) {
       `**图生图**：保留产品本身（颜色 / 材质 / 印花 / 版型），改造场景、姿态、光线、风格。`,
       `> 注意：Prompt 里写的是 \`preserving the original product identity, pattern, colors and material\` —— **不是** preserving composition。构图本来就要变，要保留的是产品身份。`,
       ``,
+      // 🔴 正反例对照：模型最容易走偏的就是"参考图只是灵感"这一步，
+      //    所以把两种错误推理与正确做法并排列出来（参考项目用 ❌ 反例清单堵同一条推理路径）。
+      //    文案沉在 prompt-engine 的 IMG2IMG_USAGE_CONTRAST：浏览器端与服务端必须出同一份，
+      //    两边各写一遍文案，迟早分叉成"两种真相"。
+      `### 参考图怎么用（两种走偏）`,
+      ...IMG2IMG_USAGE_CONTRAST,
+      ``,
       `### Final Image Prompt`,
       "```text",
       built.prompt,
       "```",
+      // 交付前核对（文件层面 / 成图层面，与 Prompt 无关）—— 与 txt2img 路径同格式，见 buildBriefMarkdown。
+      ...(built.meta?.deliveryChecklist?.length
+        ? [
+            `**交付前核对（文件层面，Prompt 管不到）**`,
+            ...built.meta.deliveryChecklist.map((n) => `- ${n}`),
+            ``,
+          ]
+        : []),
     ].join("\n"),
   });
-  emit({ type: "usage", cost: 0, duration_ms: Date.now() - t0, note: "识图由服务端代理" });
+  // 🔴 成本写 null 而不是 0：识图是**服务端代理**调的，本地拿不到真实花费。
+  //    写 0 等于对外宣称"这次没花钱"，与服务端实际的计费对不上（界面在说假话）。
+  //    真实成本以服务端 usage 事件为准。口径见 img2imgUsageEvent（可被自检直接断言）。
+  emit(img2imgUsageEvent(Date.now() - t0));
   return { mode: "img2img", prompt: built.prompt, size, meta: built.meta, vision };
 }
 
@@ -754,4 +726,4 @@ export async function polishSubject({ subject, onEvent }) {
   }
 }
 
-export { ANGLES, SHOTS, FIGURE_SPEC, infoArchitecture, planImagePack, auditPlan, composePrompt, buildStyleLock, diagnoseConversionDriver, matchTemplate, detectCategory, TEMPLATES, figureForTemplate };
+export { ANGLES, SHOTS, FIGURE_SPEC, infoArchitecture, planImagePack, auditPlan, composePrompt, buildStyleLock, diagnoseConversionDriver, matchTemplate, detectCategory, TEMPLATES, figureForTemplate, extractSubject };

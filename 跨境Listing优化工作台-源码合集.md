@@ -1,6 +1,6 @@
 # 跨境 Listing 质检工作台 · 源码合集
 
-> 按**真实目录结构**整理的全量源码（2026-11-10 生成）。共 **73 个文件 / 38,923 行 / 2.09 MB**。
+> 按**真实目录结构**整理的全量源码（2026-12-07 生成）。共 **92 个文件 / 48,485 行 / 2.57 MB**。
 > 每个文件都标注了职责与对外接口；正文按目录顺序排列，可对照解压后的 zip 逐条核对。
 
 **这份文件适合谁**
@@ -33,6 +33,8 @@
 │   ├── app.js
 │   ├── api.js
 │   ├── orchestrator.js
+│   ├── img2img-fit.js
+│   ├── failure-modes.js
 │   ├── prompt-engine.js
 │   ├── listing.js
 │   ├── score.js
@@ -65,6 +67,17 @@
 │   ├── templates.js
 │   ├── app.css
 │   └── selftest-browser.html
+├── agent/
+│   ├── index.mjs
+│   ├── envelope.mjs
+│   ├── registry.mjs
+│   ├── tools.mjs
+│   ├── planner.mjs
+│   ├── executor.mjs
+│   ├── critic.mjs
+│   ├── loop.mjs
+│   ├── memory.mjs
+│   └── runlog.mjs
 ├── tools/
 │   ├── selftest.mjs
 │   ├── verify-server.mjs
@@ -74,10 +87,15 @@
 │   ├── dry-run.json
 │   ├── sellersprite-demo.json
 │   ├── mcp-selftest.mjs
+│   ├── agent-selftest.mjs
+│   ├── agent-eval.mjs
+│   ├── agent-gold.json
+│   ├── agent-eval-result.json
 │   ├── assert-count.mjs
 │   ├── expected-counts.json
 │   ├── build-templates.mjs
 │   ├── check-doc-numbers.py
+│   ├── postprocess_image.py
 │   ├── mcp-setup.mjs
 │   ├── schedule-weekly.ps1
 │   ├── export-sources.mjs
@@ -100,8 +118,10 @@
 └── docs/
     ├── SPEC-P0-1-rufus.md
     ├── ADR-001-rufus-module.md
+    ├── ADR-002-externals-不加权重.md
     ├── 整合方案-竞品关键词进工作台.md
-    └── 测试盲区清单.md
+    ├── 测试盲区清单.md
+    └── Agent评测报告-2026-12-06.md
 ```
 
 生成物与运行期目录（不在上面的树里，因为内容不属于源码）：
@@ -122,11 +142,11 @@
 
 | 文件 | 行数 | 体积 | 指纹 | 职责 | 对外接口 |
 |---|---:|---:|---|---|---|
-| `package.json` | 28 | 1.3 KB | `4630456735` | 零依赖声明与 npm 脚本；`type: module` 与 `engines.node>=20.15` 是整站能跑起来的前提 | — |
-| `index.html` | 874 | 61.9 KB | `440a5b0bf9` | 8 个视图的 DOM 骨架，不含业务逻辑（逻辑全在 `assets/app.js`） | — |
-| `server.mjs` | 2514 | 123.4 KB | `fad3f671db` | 零依赖 HTTP 服务：25 个接口、静态白名单、Host / 同源校验、SSRF 拦截、配置原子写、SSE 转发 | 由 `node server.mjs` 直接启动 |
+| `package.json` | 32 | 1.4 KB | `571aef1e39` | 零依赖声明与 npm 脚本；`type: module` 与 `engines.node>=20.15` 是整站能跑起来的前提 | — |
+| `index.html` | 910 | 62.9 KB | `26a152b3aa` | 5 个视图的 DOM 骨架，不含业务逻辑（逻辑全在 `assets/app.js`） | — |
+| `server.mjs` | 3004 | 157.1 KB | `aebf4b2397` | 零依赖 HTTP 服务：26 个接口、静态白名单、Host / 同源校验、SSRF 拦截、配置原子写、SSE 转发 | 由 `node server.mjs` 直接启动 |
 | `server-public.mjs` | 23 | 1.2 KB | `18709be10d` | 线上部署入口：只覆盖 HOST / PUBLIC_HOSTS / LISTING_NO_KEY_WRITE 三个环境变量，其余全部复用 `server.mjs` | 由 `node server-public.mjs` 启动 |
-| `.env.example` | 51 | 2.8 KB | `de5d9e8a92` | 全部配置项的样例，密钥一律留空 | 复制为 `.env.local` 后填写 |
+| `.env.example` | 72 | 4.4 KB | `522d0b06bc` | 全部配置项的样例，密钥一律留空 | 复制为 `.env.local` 后填写 |
 | `.github/workflows/keywords.yml` | 55 | 2.3 KB | `fa7dab151b` | 每周定时采集词库（周一 02:17 UTC + 手动触发）：跑采集器 → 跑词库自检 → 提交快照。失败不覆盖旧数据，job 会红 | 由 GitHub Actions 触发 |
 
 ### assets/
@@ -135,30 +155,32 @@
 
 | 文件 | 行数 | 体积 | 指纹 | 职责 | 对外接口 |
 |---|---:|---:|---|---|---|
-| `app.js` | 4916 | 248.1 KB | `73982d3141` | 前端外壳：视图路由、SSE 事件分发、消息渲染、各视图绑定、图片库与产物面板、Rufus / 竞品两张卡的渲染 | `ICONS` / `iconSvg` |
-| `api.js` | 234 | 9.0 KB | `2a9fd8c1dc` | 传输层：配置读写、探活（成功 60s / 失败 5s 双档 TTL）、SSE 解析、上传 / 生图 / 识图 / LLM 请求 | `probeServer` `streamSSE` `generateImage` `callVision` 等 |
-| `orchestrator.js` | 757 | 44.2 KB | `0092aeea64` | 编排层：意图判定（含否定）、画幅解析、主体抽取、`runLocalTurn` 七步流程；浏览器与服务端共用同一份 | `runLocalTurn` `runTurn` `isNegative` `parseRatio` `extractSubject` |
-| `prompt-engine.js` | 1375 | 70.9 KB | `bb0f32ef42` | 规则引擎：色板 / 占比 / 信息架构 / 否定清单 / 角度景别 / Style Lock / 模板匹配 / Prompt 组装 / 机械自检 / 画幅映射表 | `composePrompt` `planImagePack` `auditPlan` `matchTemplate` `RATIO_PIXELS` |
-| `listing.js` | 1879 | 113.6 KB | `0fdae1eb32` | Listing 规则与字段：28 条质检规则（每条带可执行的 `fix`）、关键词挖掘、草稿生成、后台字段导出、Flat File CSV、覆盖度分析（支持 `targets` 分组）、多竞品对比 | `lintListing` `generateListingDraft` `exportListingFields` `analyzeCoverage` |
+| `app.js` | 5363 | 274.9 KB | `a24c021bb3` | 前端外壳：视图路由、SSE 事件分发、消息渲染、各视图绑定、图片库与产物面板、Rufus / 竞品两张卡的渲染 | `ICONS` / `iconSvg` |
+| `api.js` | 262 | 10.3 KB | `9ac5aefd81` | 传输层：配置读写、探活（成功 60s / 失败 5s 双档 TTL）、SSE 解析、上传 / 生图 / 识图 / LLM 请求 | `probeServer` `streamSSE` `generateImage` `callVision` 等 |
+| `orchestrator.js` | 729 | 41.9 KB | `25e9d4b66c` | 编排层：意图判定（含否定）、画幅解析、主体抽取、`runLocalTurn` 七步流程；浏览器与服务端共用同一份 | `runLocalTurn` `runTurn` `isNegative` `parseRatio` `extractSubject` |
+| `img2img-fit.js` | 165 | 7.7 KB | `4e04f1910e` | 图生图适用性表：per-template 判断「这张参考图能不能当参考」（5 个模板明确拒绝 + 保留要素清单）。**刻意与生成物 `templates.js` 分开** —— 生成物不手改，判断单独成表 | `IMG2IMG_FIT` `img2imgFit` |
+| `failure-modes.js` | 238 | 9.3 KB | `d3f827246e` | 失败模式反查表：11 条「症状 → 原因 → 护栏 → 所在层」，护栏指向真实存在的函数而不是 grep 字符串；`guardCoverage()` 自报覆盖率 | `FAILURE_MODES` `guardExists` `guardCoverage` |
+| `prompt-engine.js` | 1910 | 105.2 KB | `b35834d751` | 规则引擎：色板 / 占比 / 信息架构 / 否定清单 / 角度景别 / Style Lock / 模板匹配 / Prompt 组装 / 机械自检 / 画幅映射表 | `composePrompt` `planImagePack` `auditPlan` `matchTemplate` `RATIO_PIXELS` |
+| `listing.js` | 1916 | 116.1 KB | `3d6345f71d` | Listing 规则与字段：28 条质检规则（每条带可执行的 `fix`）、关键词挖掘、草稿生成、后台字段导出、Flat File CSV、覆盖度分析（支持 `targets` 分组）、多竞品对比 | `lintListing` `generateListingDraft` `exportListingFields` `analyzeCoverage` |
 | `score.js` | 303 | 12.9 KB | `5cbf07b70d` | 健康分（项目自定义加权）：8 维权重单源、硬规则命中封顶 55、扣分项带 ruleId/source/fix、缺数据的维度不参与计分（按已计权重归一） | `scoreListing` `SCORE_DIMS` `gradeOf` |
 | `reviews.js` | 303 | 14.3 KB | `c5fa900d39` | 评论（VOC）本地分析：14 个方面的词表聚类（同一词表两种情感）、高频疑问、词频线索；样本 <5 只出线索 | `analyzeReviews` `reviewsFromPayload` `REVIEW_ASPECTS` |
-| `image-audit.js` | 307 | 12.6 KB | `f17b94c8e7` | 成图体检（纯像素，Canvas 原生）：背景是否接近纯白、商品占比 ≥85%、最长边分档、透明通道、文字线索；不做 OCR、不判 Logo | `auditPixels` `auditFileMeta` `auditImageBlob` |
+| `image-audit.js` | 406 | 17.7 KB | `9f185fe669` | 成图体检（纯像素，Canvas 原生）：背景是否接近纯白、商品占比 ≥85%、最长边分档、透明通道、文字线索；不做 OCR、不判 Logo | `auditPixels` `auditFileMeta` `auditImageBlob` |
 | `snapshots.js` | 144 | 5.7 KB | `07ba220aa0` | 历史快照与迷你趋势图：不插值、不预测、两点才画，断点处不连线 | `sparklinePath` `seriesDigest` `seriesOf` |
 | `aplus.js` | 304 | 14.6 KB | `5dd1f2d518` | A+ 模块骨架：品牌故事 / 对比表 / 模块网格的结构与写作预算、配图提示词；自检复用 listing.js 的词表（不另造第二份） | `buildAplusPlan` `aplusToText` `lintAplusText` `APLUS_MODULES` |
 | `batch-lint.js` | 209 | 8.4 KB | `0a1dff42c6` | 批量质检：多段粘贴 → 按「先改哪条」排序（硬规则优先于分数）；口径写清是部分维度分 | `parseBatch` `batchLint` `batchCsv` |
 | `csv-import.js` | 251 | 11.7 KB | `9aa70634f6` | 第三方关键词 CSV 导入：表头别名识别（Helium 10 / JS / 卖家精灵）、搜索量解析、千分位存疑标记；不猜列、不估算 | `importKeywordCsv` `detectColumns` `parseVolume` `withVolumes` |
 | `csv.js` | 162 | 7.1 KB | `9bcf0e2d4b` | RFC 4180 CSV 编解码（浏览器 / Node 共用纯函数）：UTF-8 BOM、逗号 / 引号 / 换行转义、往返相等。`/api/export` 与前端导出按钮共用这一份 | `toCsv` `parseCsv` |
-| `rufus.js` | 364 | 17.6 KB | `08e7865019` | Rufus / Alexa 信息架构检查引擎：5 组规则，结论只由 `summary.conclusion` 一处产出 | `lintRufus` `tierOf` `RUFUS_RULES` |
+| `rufus.js` | 366 | 18.6 KB | `d1b97bd8b2` | Rufus / Alexa 信息架构检查引擎：5 组规则，结论只由 `summary.conclusion` 一处产出 | `lintRufus` `tierOf` `RUFUS_RULES` |
 | `rufus-facts.js` | 396 | 17.9 KB | `a8928c0fbe` | 事实层（无规则、无文案）：字段抽取、单位归一、材质冲突、图内文字未文本化、覆盖事实 | `materialConflicts` `judgeCoverage` `uncoveredImageText` |
 | `rufus-data.js` | 786 | 54.7 KB | `021f3079c9` | 纯数据层：8 个类目的属性表、买家高频问题、单位组、材质冲突词表 | `CATEGORY_ATTRIBUTES` `CATEGORY_QUESTIONS` `MATERIAL_CONFLICTS` |
 | `amazon-suggest.js` | 126 | 5.5 KB | `e2613ba345` | 亚马逊搜索建议接口的**唯一实现**（mid/lop 表 + URL 拼装 + 解析 + 不静默降级的返回契约）。MCP 与每周采集器共用这一份 | `suggest` `suggestUrl` `parseSuggestions` `normalizeSite` |
 | `keyword-seeds.js` | 168 | 6.7 KB | `a060749494` | 词根种子表（纯数据）：14 组 194 条人工挑过的英文词根。**词根是人的判断，长尾是机器的活** | `ROOTS` `ROOT_GROUPS` `ROOT_TO_GROUP` |
 | `keyword-roots.js` | 228 | 11.1 KB | `51b09c847f` | G-4 词根覆盖层（纯函数）：基线 194 条 + 运营在 `data/keywords/roots.json` 里的 added / removed / renamed。非法项单独进 `rejected` 并给理由，读坏了退回基线并说明，绝不中断采集 | `resolveRoots` `OVERLAY_SCHEMA` |
 | `keyword-vault.js` | 526 | 23.9 KB | `497bd009c6` | 快照合并的**唯一口径**：firstSeen 继承、新增/消失、ASIN 去重保最小名次、上限截断、陈旧判定；历史紧凑投影与两期对比（词 / ASIN 榜单变动）。纯函数 | `buildSnapshot` `staleness` `digestOf` `compareSnapshots` `diffAsins` `lookup` `isEmpty` |
-| `keywords-store.js` | 200 | 9.4 KB | `7d1638cc77` | 词库快照的**只读**落盘层（Node 专用）：没有写函数 —— MCP 与服务拿不到写入口，靠的是一个不存在的函数，不是自觉。另管站点文件路径与同日重跑不覆盖的历史序号 | `readLatest` `latestPath` `nextHistoryPath` `keywordsDir` |
+| `keywords-store.js` | 225 | 10.6 KB | `f39b93d225` | 词库快照的**只读**落盘层（Node 专用）：没有写函数 —— MCP 与服务拿不到写入口，靠的是一个不存在的函数，不是自觉。另管站点文件路径与同日重跑不覆盖的历史序号 | `readLatest` `latestPath` `nextHistoryPath` `keywordsDir` |
 | `mcp-http.js` | 217 | 8.6 KB | `ca6c363a0f` | **Streamable HTTP 版 MCP 客户端**（我们当客户端去连第三方数据源）：一个 POST 一条 JSON-RPC、SSE 与 JSON 两种响应都认、回带 `Mcp-Session-Id`、通知不等回包。**只做传输**，不认厂商、不做白名单 | `HttpMcp` `HttpMcpError` |
 | `term-normalize.js` | 169 | 6.7 KB | `8902a0a03f` | 外部词表归一（纯函数）：把各家的 `keyword/searchTerm/…` + `searches/volume/…` 猜成 `{term, volume, rank}`，猜不出就返回 0 条并说明原因 —— **不编数据** | `normalizeTerms` `TERM_FIELDS` |
-| `competitor-keywords.js` | 359 | 20.0 KB | `596c61bb8f` | 竞品关键词内核（零网络）：词表 + 1–3 gram 切词 + 权重模型 + 类目识别 | `analyzeKeywords` `detectCatSlug` `buildNgrams` |
+| `competitor-keywords.js` | 378 | 21.3 KB | `ea2eabc021` | 竞品关键词内核（零网络）：词表 + 1–3 gram 切词 + 权重模型 + 类目识别 | `analyzeKeywords` `detectCatSlug` `buildNgrams` |
 | `copy-prompts.js` | 221 | 13.2 KB | `3b183be3db` | 5 类文案提示词拼装；字符上限全部取自 `listing.js`，一行不手写 | `buildCopyPrompt` `PROMPT_KINDS` |
 | `bestsellers.js` | 445 | 20.4 KB | `ab43968d32` | 亚马逊 Best Sellers 实时抓取：主机与地址形状双白名单、重定向复检、10 分钟缓存、强制美元 | `fetchBestsellers` `fetchSubs` `isAllowedAmazonUrl` |
 | `amazon.js` | 678 | 33.4 KB | `5e82f2d4e9` | 亚马逊页面解析与书签脚本（详情页 / 搜索结果页双模式） | `extractAny` `bookmarkletHref` `SITES` |
@@ -168,8 +190,25 @@
 | `md.js` | 135 | 4.5 KB | `6402499f66` | 极简 Markdown 渲染：先整体转义再白名单放行标签，防 XSS | `renderMarkdown` `escapeHtml` |
 | `select-ui.js` | 279 | 11.5 KB | `963efd9255` | 原生 `<select>` 的自绘替身（渐进增强），原生控件保留为取值仓库 | `enhanceSelects` |
 | `templates.js` | 1994 | 78.6 KB | `a758beeab9` | **生成物**：25 个模板的结构化数据 + 关键词索引（305 个词条）。不手改，改参考数据后重跑 `build-templates` | `TEMPLATES` `TEMPLATE_LIST` `KEYWORD_INDEX` |
-| `app.css` | 887 | 46.8 KB | `24ce9da698` | 全站样式：颜色变量、布局、卡片、聊天流、图片墙与响应式 | — |
+| `app.css` | 959 | 52.2 KB | `cbab370ed5` | 全站样式：颜色变量、布局、卡片、聊天流、图片墙与响应式 | — |
 | `selftest-browser.html` | 216 | 10.0 KB | `a5c7fa2f46` | 浏览器内自检页：IndexedDB 真往返等 Node 测不到的部分 | — |
+
+### agent/
+
+> Agent 编排层（2026-12-06，W1–W6）。**判断逻辑全在这里的纯函数里**，`server.mjs` 只负责收请求、发 SSE 事件。单 Agent 三段式：Planner 拆步骤 → Executor 按 DAG 执行 → Critic 判「这次交付成不成立」。
+
+| 文件 | 行数 | 体积 | 指纹 | 职责 | 对外接口 |
+|---|---:|---:|---|---|---|
+| `index.mjs` | 21 | 1.2 KB | `9b96b5511d` | 唯一出口：只导出 `registry`（不导出工具实现）与纯函数，避免调用方绕过注册表直接跑工具 | `registry` `plan` `runPlan` `critique` `runAgent` `createMemory` `createRunLog` |
+| `envelope.mjs` | 121 | 4.8 KB | `7882c18cd1` | 统一信封：`{ok,data,evidence,confidence,cost_ms,equiv_class,handle,error}`；置信度越界返回 `null`（不夹取、不猜 0.8），证据只认带 `source` 的条目 | `okEnvelope` `failEnvelope` `normalizeConfidence` `evidenceFromHits` `checkEnvelope` |
+| `registry.mjs` | 222 | 9.5 KB | `63d771f3f9` | 工具白名单与调用入口：参数校验（不做类型强转）→ run → 包信封 → 由 registry 测 `cost_ms`；等价类只有同类可互替，`control` 不参与降级 | `createRegistry` `validateArgs` `EQUIV` `canDowngrade` |
+| `tools.mjs` | 443 | 17.2 KB | `7603e9fe6b` | 13 个工具的真实实现（质检 / 预校验 / 覆盖度 / 词频 / 权重 / 快照 / 搜索建议 / 出图 Prompt / 图包规划 / 主体抽取 / 驱动力诊断 / 模板匹配 / 反问）。全部复用 `assets/` 里的同一份纯函数，不另写一套 | `TOOLS` |
+| `planner.mjs` | 386 | 17.5 KB | `a7b6bf7885` | Planner：模型计划（温度 0）→ 校验 DAG（幻觉工具 / 重复 id / 依赖缺失 / 成环 / 超 12 步 / 出网 >3 / 反问必须是终点）→ 失败退确定性规则计划 → 都不行如实失败 | `plan` `validatePlan` `planByRules` `extractJSON` `MAX_STEPS` |
+| `executor.mjs` | 261 | 11.5 KB | `8973b62246` | Executor：拓扑执行、`@s1.terms[*].term` 数据绑定、失败重试 1 次、等价类降级（有下游就不降级）、未确认写操作挡成 `blocked`、逐事件回调 | `runPlan` `bindArgs` `resolveRef` `MAX_RETRY` |
+| `critic.mjs` | 246 | 11.2 KB | `61c9699c91` | Critic：任务级 rubric + 9 类检查（失败 / 跳过 / 步数不足 / 禁用工具 / 无证据 / 缺字段 / 置信度 / 空跑），归因到 `cause_class` 并给有界 `fix_ops`；规则拦截只上报、不给绕过 | `critique` `buildRubric` `CAUSE` `MAX_FIX_OPS` |
+| `loop.mjs` | 192 | 9.0 KB | `aee41110d1` | 主循环：规划 → 执行 → 评审 →（最多 1 次）重规划；反问即暂停；写操作先给预览、确认后才执行；结论如实（不把 P 级问题包装成部分成功） | `runAgent` `MAX_REPLAN` |
+| `memory.mjs` | 263 | 11.9 KB | `4c7ee8e1e2` | 三库记忆（run / session / pref），落盘 `data/agent/memory.json`（tmp + rename 原子替换）。`forScoring()` **故意不返回 prefs**，让「偏好不进分数」可被断言 | `createMemory` `createMemoryCore` `LIMITS` |
+| `runlog.mjs` | 55 | 2.2 KB | `af811af73d` | 内存里的运行事件日志（8 次运行 × 400 事件），支持 SSE 断线按 `Last-Event-ID` 续传；未知 runId 返回 `null` 而不是空数组 | `createRunLog` |
 
 ### tools/
 
@@ -177,21 +216,26 @@
 
 | 文件 | 行数 | 体积 | 指纹 | 职责 | 对外接口 |
 |---|---:|---:|---|---|---|
-| `selftest.mjs` | 5619 | 328.7 KB | `07eb0a03ab` | 649 条断言：纯函数行为 + 源码级静态断言（28 条规则逐条的 fix、hits[].why/fix、覆盖度扩展向后兼容、CSV 往返、零 process.cwd()），不联网、不写盘 | 由 `node tools/selftest.mjs` 运行 |
-| `verify-server.mjs` | 1216 | 71.3 KB | `094c571b8f` | 297 条断言：真起服务打接口（SSRF / 目录穿越 / Host / 同源 / 配置原子写 / 打包下载 / 外部数据源门禁 / 无账号时的示例数据 / 词根覆盖层 / CSV 导出 / 历史对比） | 由 `node tools/verify-server.mjs` 运行 |
-| `browser-selftest.mjs` | 1066 | 70.3 KB | `df1a73cfc8` | 202 条断言：CDP 驱动无头浏览器，点遍 8 个视图并跑采集→对比闭环、外部数据源的示例入口、词库页默认收起的 6 个折叠区与双覆盖率渲染 | 由 `node tools/browser-selftest.mjs` 运行 |
-| `collect-keywords.mjs` | 674 | 35.8 KB | `4953018b32` | 每周词库采集器：词根覆盖层 → 搜索建议（194 条基线）→ 类目榜单 → ASIN；合并上一份保 firstSeen，同日重跑写 `-2` 不覆盖，落一份 <40KB 的历史投影。一句话都不通时**拒绝写盘**（exit 2）；非 US 站点未实测则默认拒绝（exit 4，须显式 `--allow-unverified`） | 由 `node tools/collect-keywords.mjs` 运行，`--dry-run` 用 fixture 跑完整管线 |
-| `keywords-selftest.mjs` | 519 | 35.5 KB | `418f683901` | 136 条断言：种子表口径、ASIN 字段对齐、合并唯一性、陈旧四态边界、采集器实跑（dry-run 到临时目录）、失败不覆盖、状态文件与文件锁、词面契约、词根覆盖层冲突语义、站点文件路径、历史投影体积、两期词 / ASIN 对比 | 由 `node tools/keywords-selftest.mjs` 运行 |
+| `selftest.mjs` | 6503 | 390.6 KB | `9e17a549e2` | 764 条断言：纯函数行为 + 源码级静态断言（28 条规则逐条的 fix、hits[].why/fix、覆盖度扩展向后兼容、CSV 往返、零 process.cwd()），不联网、不写盘 | 由 `node tools/selftest.mjs` 运行 |
+| `verify-server.mjs` | 1706 | 103.9 KB | `b742cba29f` | 357 条断言：真起服务打接口（SSRF / 目录穿越 / Host / 同源 / 配置原子写 / 打包下载 / 外部数据源门禁 / 无账号时的示例数据 / 词根覆盖层 / CSV 导出 / 历史对比） | 由 `node tools/verify-server.mjs` 运行 |
+| `browser-selftest.mjs` | 1365 | 91.4 KB | `3da0f2f465` | 218 条断言：CDP 驱动无头浏览器，点遍 5 个视图并跑采集→对比闭环、外部数据源的示例入口、词库页默认收起的 6 个折叠区与双覆盖率渲染 | 由 `node tools/browser-selftest.mjs` 运行 |
+| `collect-keywords.mjs` | 694 | 37.2 KB | `5102d3e22b` | 每周词库采集器：词根覆盖层 → 搜索建议（194 条基线）→ 类目榜单 → ASIN；合并上一份保 firstSeen，同日重跑写 `-2` 不覆盖，落一份 <40KB 的历史投影。一句话都不通时**拒绝写盘**（exit 2）；非 US 站点未实测则默认拒绝（exit 4，须显式 `--allow-unverified`） | 由 `node tools/collect-keywords.mjs` 运行，`--dry-run` 用 fixture 跑完整管线 |
+| `keywords-selftest.mjs` | 564 | 38.9 KB | `f5a412076d` | 144 条断言：种子表口径、ASIN 字段对齐、合并唯一性、陈旧四态边界、采集器实跑（dry-run 到临时目录）、失败不覆盖、状态文件与文件锁、词面契约、词根覆盖层冲突语义、站点文件路径、历史投影体积、两期词 / ASIN 对比 | 由 `node tools/keywords-selftest.mjs` 运行 |
 | `dry-run.json` | 70 | 3.0 KB | `4ee0c41a06` | **自检专用假数据**（不是真实抓取结果）：6 个词根 × 若干建议词 + 3 个类目的 ASIN。只为验证管线 | 被 --dry-run 与 keywords-selftest 读取 |
 | `sellersprite-demo.json` | 26 | 1.5 KB | `ea30784d24` | **示例数据**（`demo: true`，12 个词）：给没有卖家精灵账号的人先看清「导入之后长什么样」。只读仓库里的这一份，不写 `data/external/` | 被 `/api/external/terms?demo=1` 读取（设置页「没有账号？看示例对比」） |
 | `mcp-selftest.mjs` | 1290 | 78.4 KB | `8f53384922` | 248 条断言：真起 MCP 进程、真灌 JSON-RPC，验 stdout 纯度 / 工具契约 / 「未判定 ≠ 通过」口径 / 客户端配置可用性；另用本地 mock 服务验 Streamable HTTP 客户端（SSE/JSON 双格式、会话 id、超时、401）与外部词表归一；结尾硬断言 `data/` 一字节未变 | 由 `node tools/mcp-selftest.mjs` 运行 |
+| `agent-selftest.mjs` | 871 | 60.7 KB | `8efe18bef9` | 275 条断言：注册表白名单（含原型链）、参数校验、信封、证据、等价类、真实工具调用、Planner 的 DAG 校验、Executor 的重试 / 降级 / 未确认写操作拦截、runlog 续传、Critic 归因、三库记忆、主循环的有界重规划与反问暂停 | 由 `node tools/agent-selftest.mjs` 运行 |
+| `agent-eval.mjs` | 239 | 10.6 KB | `9693246051` | 离线评测：40 条金标 / 160 个判定点，覆盖规则意图、计划层注入（坏计划被拒 + 规则接管）、执行层注入（超时 / 报错 / 降级）、质量层（无证据 / 缺字段）；P0 判据只有一条 —— 「无证据却判通过」 | 由 `node tools/agent-eval.mjs` 运行 |
+| `agent-gold.json` | 963 | 22.2 KB | `87a9b8d14a` | 评测金标（**人工写的期望**，不是跑出来再抄回去的结果）：A 规则意图 15 / B 计划层注入 10 / C 执行层注入 8 / D 质量层 7 | 被 agent-eval.mjs 读取 |
+| `agent-eval-result.json` | 947 | 19.5 KB | `61e349f114` | 最近一次评测结果快照（判定点逐条结论），用于对比回归 | 由 agent-eval.mjs 写入 |
 | `assert-count.mjs` | 42 | 1.9 KB | `18cac9cc75` | 断言数守卫：实际少于期望就算失败（删断言/循环集合变小都会红），多于期望只提示去更新期望值 | 被三套自检 import |
-| `expected-counts.json` | 8 | 316 B | `8bb6395331` | 断言数期望值（唯一事实源）。只许上调，下调必须有理由 | 被 tools/assert-count.mjs 读取 |
+| `expected-counts.json` | 9 | 341 B | `c4506004d2` | 断言数期望值（唯一事实源）。只许上调，下调必须有理由 | 被 tools/assert-count.mjs 读取 |
 | `build-templates.mjs` | 119 | 4.9 KB | `9bd8fcde8b` | 从参考仓的模板 JSON 生成 `assets/templates.js`，含必填字段校验与回读校验 | 由 `node tools/build-templates.mjs` 运行 |
-| `check-doc-numbers.py` | 303 | 14.4 KB | `9ca1517d11` | 核对文档里的行数 / 断言数 / 文件数是否与磁盘一致（文档会安静地说出过期数字，所以需要机器核对） | 由 `python tools/check-doc-numbers.py` 运行 |
+| `check-doc-numbers.py` | 331 | 16.4 KB | `9f1349fefe` | 核对文档里的行数 / 断言数 / 文件数是否与磁盘一致（文档会安静地说出过期数字，所以需要机器核对） | 由 `python tools/check-doc-numbers.py` 运行 |
+| `postprocess_image.py` | 195 | 7.4 KB | `93b9c200c4` | 成图后处理（只做像素变换不做判断）：--raw 导出 RGBA 供 Node 共用纯函数体检；--bake 按服务端拍板的 action 铺白 / 裁切 / 居中到 2000×2000，右下角水印区明确排除在铺白之外 | 由 `server.mjs` 在出图后调用，依赖 Pillow + numpy |
 | `mcp-setup.mjs` | 158 | 8.3 KB | `6e76f1ad5d` | 一键生成 6 份客户端配置到 `data/mcp-setup/`（claude-code / claude-desktop / cursor / vscode / codex / workbuddy）；**绝不覆盖**客户端已有配置 | 由 `node tools/mcp-setup.mjs` 运行，`--list` 只看不写 |
 | `schedule-weekly.ps1` | 153 | 6.3 KB | `4fcb7784e2` | Windows 计划任务注册（周日晚 22:00）：node 绝对路径 + IgnoreNew 并发策略 + 日志落 `data/keywords/logs/`；`-DryRun` 只打印不注册 | 由 `powershell -File tools/schedule-weekly.ps1 -DryRun` 查看 |
-| `export-sources.mjs` | 425 | 35.0 KB | `f5e7447da3` | 生成本合集（只读）：按目录结构输出树、清单与全文 | 由 `node tools/export-sources.mjs` 运行 |
+| `export-sources.mjs` | 451 | 40.9 KB | `f94d6f7e21` | 生成本合集（只读）：按目录结构输出树、清单与全文 | 由 `node tools/export-sources.mjs` 运行 |
 | `export-guide-html.mjs` | 144 | 6.3 KB | `067af5a34d` | 把《功能详细介绍》的 Markdown 渲染成单文件 HTML（复用 `assets/md.js`，不另写解析器） | 由 `node tools/export-guide-html.mjs` 运行 |
 
 ### mcp/
@@ -235,10 +279,12 @@
 |---|---:|---:|---|---|---|
 | `SPEC-P0-1-rufus.md` | 200 | 26.0 KB | `88daf76f59` | Rufus 检查模块的规格即契约：15 条 EARS 验收标准 + 15 条主动登记的已知边界 | — |
 | `ADR-001-rufus-module.md` | 501 | 73.1 KB | `6e0f324a6f` | 架构决策记录（MADR）：把每条验收标准落成可机械验证的 fixture | — |
+| `ADR-002-externals-不加权重.md` | 54 | 2.6 KB | `810e6f5c14` | 架构决策记录（MADR）：**明确不做**「给 externals 快照加权重」这条路（C5 路径①）。三条理由 + 三条重评触发条件 + 承认代价 —— 记录「为什么不改」和记录「改了什么」一样重要 | — |
 | `整合方案-竞品关键词进工作台.md` | 272 | 16.4 KB | `98c784c007` | 竞品关键词整合的可执行方案：能力盘点、形态决策、五阶段步骤、删除清单、风险登记 | — |
-| `测试盲区清单.md` | 149 | 10.7 KB | `b39c32479a` | **全绿不等于对**：按「坏了会怎样」排序的盲区清单（外部站点改版、真实 API 漂移、IndexedDB 边界、规则本身、视觉/可达性、浏览器矩阵），含明确「不做」的清单与加断言的口径 | — |
+| `测试盲区清单.md` | 160 | 12.5 KB | `5cba90e06d` | **全绿不等于对**：按「坏了会怎样」排序的盲区清单（外部站点改版、真实 API 漂移、IndexedDB 边界、规则本身、视觉/可达性、浏览器矩阵），含明确「不做」的清单与加断言的口径 | — |
+| `Agent评测报告-2026-12-06.md` | 89 | 5.5 KB | `ae1d6dd0c6` | Agent 离线评测报告：40 条金标 / 160 个判定点逐条结论、P0 判定口径、四类故障注入的期望与实际对照 | 由 `node tools/agent-eval.mjs` 重新生成 |
 
-合计：**73 个文件 / 38,923 行 / 2.09 MB**。
+合计：**92 个文件 / 48,485 行 / 2.57 MB**。
 
 ---
 
@@ -251,12 +297,12 @@
 node server.mjs
 
 # 2. 三套自检必须**顺序**跑（并行会互相把对方生成的报告当成变动）
-node tools/selftest.mjs            # 649 条：纯函数 + 源码静态断言
-node tools/verify-server.mjs       # 297 条：真起服务打接口
-node tools/browser-selftest.mjs    # 202 条：真浏览器端到端
+node tools/selftest.mjs            # 764 条：纯函数 + 源码静态断言
+node tools/verify-server.mjs       # 357 条：真起服务打接口
+node tools/browser-selftest.mjs    # 218 条：真浏览器端到端
 ```
 
-三套合计 **1148 条断言**（另有两套单列：MCP 248 条、词库 136 条）。自检脚本只读业务代码，且把数据目录重定向到临时目录，跑完不会改动你的真实数据。
+三套合计 **1339 条断言**（另有两套单列：MCP 248 条、词库 144 条）。自检脚本只读业务代码，且把数据目录重定向到临时目录，跑完不会改动你的真实数据。
 
 ---
 
@@ -270,7 +316,7 @@ node tools/browser-selftest.mjs    # 202 条：真浏览器端到端
 
 > 零依赖声明与 npm 脚本；`type: module` 与 `engines.node>=20.15` 是整站能跑起来的前提
 >
-> 28 行｜1.3 KB｜sha256:4630456735
+> 32 行｜1.4 KB｜sha256:571aef1e39
 
 ````json
 {
@@ -279,7 +325,9 @@ node tools/browser-selftest.mjs    # 202 条：真浏览器端到端
   "private": true,
   "type": "module",
   "description": "跨境 Listing 质检工作台 —— 复刻 ecom-details-image 的视觉创作体系，补充跨境 Listing 文案与合规质检",
-  "engines": { "node": ">=20.15.0" },
+  "engines": {
+    "node": ">=20.15.0"
+  },
   "scripts": {
     "start": "node server.mjs",
     "dev": "node server.mjs",
@@ -295,8 +343,10 @@ node tools/browser-selftest.mjs    # 202 条：真浏览器端到端
     "test:browser": "node tools/browser-selftest.mjs",
     "test:mcp": "node tools/mcp-selftest.mjs",
     "test:keywords": "node tools/keywords-selftest.mjs",
+    "test:agent": "node tools/agent-selftest.mjs",
     "collect:keywords": "node tools/collect-keywords.mjs --site com --pages 2 --delay 1200 --deep 20",
-    "test:all": "node tools/selftest.mjs && node tools/verify-server.mjs && node tools/browser-selftest.mjs && node tools/mcp-selftest.mjs && node tools/keywords-selftest.mjs"
+    "test:all": "node tools/selftest.mjs && node tools/verify-server.mjs && node tools/browser-selftest.mjs && node tools/mcp-selftest.mjs && node tools/keywords-selftest.mjs && node tools/agent-selftest.mjs",
+    "eval:agent": "node tools/agent-eval.mjs"
   },
   "dependencies": {},
   "devDependencies": {}
@@ -305,9 +355,9 @@ node tools/browser-selftest.mjs    # 202 条：真浏览器端到端
 
 #### `index.html`
 
-> 8 个视图的 DOM 骨架，不含业务逻辑（逻辑全在 `assets/app.js`）
+> 5 个视图的 DOM 骨架，不含业务逻辑（逻辑全在 `assets/app.js`）
 >
-> 874 行｜61.9 KB｜sha256:440a5b0bf9
+> 910 行｜62.9 KB｜sha256:26a152b3aa
 
 ````html
 <!DOCTYPE html>
@@ -369,19 +419,16 @@ node tools/browser-selftest.mjs    # 202 条：真浏览器端到端
     </div>
     <!-- 导航图标：统一描边 inline SVG（viewBox 24 / 描边 1.75 / currentColor / 20px），
          与 app.js 里 ICONS 注册表的规格**逐项一致**。
-         注意：这 8 个是全项目唯一的「内联例外」—— index.html 是静态页面，拿不到 app.js 的常量；
+         注意：这 5 个是全项目唯一的「内联例外」—— index.html 是静态页面，拿不到 app.js 的常量；
          除它们之外任何图标都必须从那个注册表取，不许在这里再抄一份图形。 -->
     <nav class="nav" id="nav">
-      <div class="group">创作</div>
+      <div class="group">工作台</div>
       <button data-view="chat" class="on" title="创作台：描述产品 → 匹配模板 → 出 Prompt 或直接出图"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M20.5 3.5h-17A1.5 1.5 0 0 0 2 5v10a1.5 1.5 0 0 0 1.5 1.5H7v4l5-4h8.5A1.5 1.5 0 0 0 22 15V5a1.5 1.5 0 0 0-1.5-1.5z"/><path d="M7.5 8.5h9"/><path d="M7.5 12h5.5"/></svg></span><span class="lbl">创作台<em>描述产品 → 出图</em></span></button>
-      <button data-view="templates" title="模板库：25 个场景模板，可搜索、可预览"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg></span><span class="lbl">模板库<em>25 个场景模板</em></span></button>
-      <button data-view="library" title="图片库：生成过的图片都在这里"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.7" cy="8.7" r="1.8"/><path d="M21 16l-4.2-4.2a1.8 1.8 0 0 0-2.54 0L6.5 21"/></svg></span><span class="lbl">图片库<em>生成的图在这</em></span></button>
-      <div class="group">Listing</div>
-      <button data-view="listing" title="文案与质检：填产品 → 生成草稿 → 逐条体检（主流程）"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M14 2.5H7A1.5 1.5 0 0 0 5.5 4v16A1.5 1.5 0 0 0 7 21.5h10a1.5 1.5 0 0 0 1.5-1.5V7z"/><path d="M14 2.5V7h4.5"/><path d="M9 12.5h6"/><path d="M9 16.5h4"/></svg></span><span class="lbl">文案与质检<em>填 → 生成 → 体检</em></span></button>
-      <button data-view="capture" title="数据采集：贴商品页或搜索结果，抓成结构化字段"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M20.5 15v4.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5V15"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M12 15V3.5"/></svg></span><span class="lbl">数据采集<em>从商品页抓字段</em></span></button>
-      <button data-view="words" title="本周词库：定时任务每周抓的词，可搜索、可排序、可送进文案页"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M9.5 7h11"/><path d="M9.5 12h11"/><path d="M9.5 17h11"/><circle cx="4.6" cy="7" r="1"/><circle cx="4.6" cy="12" r="1"/><circle cx="4.6" cy="17" r="1"/></svg></span><span class="lbl">本周词库<em>每周抓的词</em></span></button>
-      <button data-view="vault" title="本地产物：保存在浏览器 IndexedDB 里的结果，可导出"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><rect x="2.5" y="3.5" width="19" height="5.5" rx="1.5"/><path d="M4.5 9v10.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13.5h4"/></svg></span><span class="lbl">本地产物<em>存在这台机器</em></span></button>
-      <div class="group">系统</div>
+      <button data-view="listing" title="文案与质检：填产品 → 生成草稿 → 逐条体检（主流程）"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M14 2.5H7A1.5 1.5 0 0 0 5.5 4v16A1.5 1.5 0 0 0 7 21.5h10a1.5 1.5 0 0 0 1.5-1.5V7z"/><path d="M14 2.5V7h4.5"/><path d="M9 12.5h6"/><path d="M9 16.5h4"/></svg></span><span class="lbl">Listing 工作台<em>素材 → 文案 → 体检</em></span></button>
+            <div class="group">数据</div>
+      <button data-view="words" title="本周词库：定时任务每周抓的词，可搜索、可排序、可送进文案页"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M9.5 7h11"/><path d="M9.5 12h11"/><path d="M9.5 17h11"/><circle cx="4.6" cy="7" r="1"/><circle cx="4.6" cy="12" r="1"/><circle cx="4.6" cy="17" r="1"/></svg></span><span class="lbl">词库<em>每周抓的词</em></span></button>
+      <button data-view="assets" title="我的产出：本机图片 + 浏览器记录，两套存储一个入口"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><rect x="2.5" y="3.5" width="19" height="5.5" rx="1.5"/><path d="M4.5 9v10.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13.5h4"/></svg></span><span class="lbl">我的产出<em>图片 / 记录</em></span></button>
+            <div class="group">系统</div>
       <button data-view="settings" title="设置与诊断：接口配置、服务状态、自检"><span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></span><span class="lbl">设置与诊断<em>接口 / 状态</em></span></button>
     </nav>
     <div class="status" id="status">
@@ -393,89 +440,101 @@ node tools/browser-selftest.mjs    # 202 条：真浏览器端到端
   <main class="main">
 
     <!-- ── 创作台 ── -->
-    <section class="view on" data-view="chat">
-      <header class="chat-head">
-        <div>
-          <h1>创作台</h1>
-          <p>描述产品与需求 → 匹配 25 个场景模板 → 套用六条铁律 → 出 Prompt 或直接出图</p>
-        </div>
-        <div style="display:flex;align-items:center;gap:10px">
-          <button class="btn sm ghost" id="tplLockBtn" style="display:none" title="点此恢复自动匹配"></button>
-          <span class="tag" id="chatModeTag">…</span>
-          <button class="btn sm ghost" id="clearBtn">清空对话</button>
-        </div>
-      </header>
+        <section class="view on" data-view="chat">
+      <div class="chat-split" id="chatSplit">
+        <div class="chat-col">
+        <header class="chat-head">
+          <div>
+            <h1>创作台</h1>
+            <p>描述产品与需求 → 匹配 25 个场景模板 → 套用六条铁律 → 出 Prompt 或直接出图</p>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px">
+            <button class="btn sm ghost" id="tplLockBtn" style="display:none" title="点此恢复自动匹配"></button>
+            <button class="btn sm ghost" id="tplSideBtn" title="展开 / 收起模板面板" aria-expanded="true">模板</button>
+            <span class="tag" id="chatModeTag">…</span>
+            <button class="btn sm ghost" id="clearBtn">清空对话</button>
+          </div>
+        </header>
 
-      <div class="chat-scroll" id="chatScroll">
-        <div class="chat-inner" id="chatInner"></div>
-      </div>
+        <div class="chat-scroll" id="chatScroll">
+          <div class="chat-inner" id="chatInner"></div>
+        </div>
 
-      <div class="composer">
-        <div class="composer-inner">
-          <div id="attachBox"></div>
-          <div class="crow">
-            <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none">
-            <!-- 只有图标没有文字，所以除了 title 还要给 aria-label（读屏软件读 title 不可靠）。
-                 图形本身由 app.js 的 ICONS 注册表在启动时注入 —— 同一张图不许在 HTML 里再抄一份。 -->
-            <button class="btn ghost" id="attachBtn" title="上传参考图（走图生图）" aria-label="上传参考图（走图生图）"></button>
-            <button class="btn ghost" id="plusBtn" title="随机来一个示例">＋</button>
-            <textarea class="field" id="input" rows="2"
-              placeholder="描述你的产品和图片需求，例如：帮我生成一款蓝色蓝牙耳机的白底主图"></textarea>
-            <button class="btn ghost" id="packBtn" title="规划整套图片包（5 主图 + 9 详情页）">整套</button>
-            <button class="btn primary" id="sendBtn">发送</button>
-            <button class="btn danger" id="stopBtn" style="display:none">停止</button>
+        <div class="composer">
+          <div class="composer-inner">
+            <div id="attachBox"></div>
+            <div class="crow">
+              <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none">
+              <!-- 只有图标没有文字，所以除了 title 还要给 aria-label（读屏软件读 title 不可靠）。
+                   图形本身由 app.js 的 ICONS 注册表在启动时注入 —— 同一张图不许在 HTML 里再抄一份。 -->
+              <button class="btn ghost" id="attachBtn" title="上传参考图（走图生图）" aria-label="上传参考图（走图生图）"></button>
+              <button class="btn ghost" id="plusBtn" title="随机来一个示例">＋</button>
+              <textarea class="field" id="input" rows="2"
+                placeholder="描述你的产品和图片需求，例如：帮我生成一款蓝色蓝牙耳机的白底主图"></textarea>
+              <button class="btn ghost" id="packBtn" title="规划整套图片包（5 主图 + 9 详情页）">整套</button>
+              <button class="btn primary" id="sendBtn">发送</button>
+              <button class="btn danger" id="stopBtn" style="display:none">停止</button>
+            </div>
           </div>
         </div>
-      </div>
-    </section>
-
-    <!-- ── 模板库 ── -->
-    <section class="view" data-view="templates">
-      <div class="pane-scroll">
-        <div class="pane-narrow">
-          <h2 class="sec">场景模板库</h2>
-          <p class="sub">25 个模板由 <code>tools/build-templates.mjs</code> 从参考仓库的 <code>references/templates/*.json</code> 自动生成——<b>不手抄、不改写</b>。每个模板含 prompt_template / 风格变体 / 品类建议 / 示例 / anti_ai_tips。</p>
-
-          <div class="rowline" style="margin-bottom:14px">
-            <input class="in" id="tplSearch" placeholder="搜模板：白底 / 小红书 / UGC / 爆炸图 / infographic …" style="max-width:420px">
+    
+        </div>
+        <aside class="tpl-side" id="tplSide">
+          <div class="tpl-side-head">
+            <b>场景模板</b>
             <span class="chip p" id="tplCount">25 / 25</span>
+            <button class="btn ghost sm" id="tplSideClose" title="收起面板" aria-label="收起面板">收起</button>
           </div>
-
-          <div class="card" id="autoMatchCard">
+          <div class="tpl-side-body">
+            <p class="hint" style="margin:0 0 10px">默认自动匹配；这里用来搜、看、临时固定下一条。点模板卡片可看细节。</p>
+            <input class="in" id="tplSearch" placeholder="搜模板：白底 / 小红书 / UGC / 爆炸图 / infographic …" style="width:100%">
+            
+            <div class="card" id="autoMatchCard">
             <h3>自动匹配预览 <span class="chip">默认机制 · 不需要手选</span></h3>
             <p class="hint">
-              创作台<b>默认自动选模板</b>：从你这句话里找关键词（trigger_phrases &gt; 别名 &gt; keywords），
-              再叠加当轮上下文（品类 / 转化驱动力 / 有没有上传参考图）来决定用哪一个。
-              把想说的话敲进下面，这里会实时显示<b>会选到哪个、依据是什么、还有哪些备选</b>：
+            创作台<b>默认自动选模板</b>：从你这句话里找关键词（trigger_phrases &gt; 别名 &gt; keywords），
+            再叠加当轮上下文（品类 / 转化驱动力 / 有没有上传参考图）来决定用哪一个。
+            把想说的话敲进下面，这里会实时显示<b>会选到哪个、依据是什么、还有哪些备选</b>：
             </p>
             <input class="in" id="autoMatchInput" style="width:100%"
-              placeholder="例如：给这件黑色 T 恤做一张图 / 帮我做一张白底主图 / 蓝牙耳机怎么拍 / 不露脸展示服装">
+            placeholder="例如：给这件黑色 T 恤做一张图 / 帮我做一张白底主图 / 蓝牙耳机怎么拍 / 不露脸展示服装">
             <div id="autoMatchOut" class="hint" style="margin-top:10px">（在上面输入一句话，即时看匹配过程）</div>
-          </div>
-
-          <div class="grid c3" id="tplGrid"></div>
-
-          <div class="card" id="tplDetail" style="margin-top:18px"></div>
-
-          <div class="card">
+            </div>
+            
+            <div class="grid c3 tpl-grid" id="tplGrid"></div>
+            
+            <div class="card" id="tplDetail"></div>
+            
+            <div class="card">
             <h3>用这个模板出一段 Prompt</h3>
             <p class="hint">本地引擎直接生成，不需要任何 API key。产品主体取最近一次对话里识别出的主体。</p>
             <div class="rowline" style="margin-bottom:10px">
-              <button class="btn ghost sm" id="tplUse">固定用这个模板（仅下一条）</button>
-              <button class="btn ghost sm" id="tplAuto">恢复自动匹配</button>
-              <button class="btn ghost sm" id="tplPromptOnly">只生成 Prompt</button>
-              <button class="btn ghost sm" id="tplCopy">复制 Prompt</button>
+            <button class="btn ghost sm" id="tplUse">固定用这个模板（仅下一条）</button>
+            <button class="btn ghost sm" id="tplAuto">恢复自动匹配</button>
+            <button class="btn ghost sm" id="tplPromptOnly">只生成 Prompt</button>
+            <button class="btn ghost sm" id="tplCopy">复制 Prompt</button>
             </div>
             <pre class="code" id="tplPromptOut">（点上面「只生成 Prompt」）</pre>
+            </div>
+            
           </div>
-        </div>
+        </aside>
       </div>
     </section>
 
     <!-- ── Listing ── -->
     <section class="view" data-view="listing">
       <div class="pane-scroll">
-        <div class="pane-wide">
+        <div class="pane-wide" data-workmode="src">
+
+          <!-- 三个工作模式：素材（输入）→ 文案（产出）→ 进阶（低频）。
+               🔴 这是**视图内子状态**，不是新视图；旧深链 #listing 仍落到这页。
+               原来 5 个平铺区块靠滚动找，现在一次只显示一条路径。 -->
+          <div class="mode-tabs" id="listingModes" role="tablist" aria-label="Listing 工作模式">
+            <button type="button" class="on" data-mode="src">① 素材中心</button>
+            <button type="button" data-mode="edit">② 文案编辑</button>
+            <button type="button" data-mode="tools">③ 进阶与规则</button>
+          </div>
 
           <!-- 页头：一句话说清这页干什么，右边放两个"随时可用"的动作。
                原来这里是一条 5 步步骤条 + 两张大卡平铺，第一屏有 8 个区块；
@@ -483,13 +542,94 @@ node tools/browser-selftest.mjs    # 202 条：真浏览器端到端
           <header class="vhead">
             <div class="vhead-main">
               <h2 class="sec">Listing 文案与合规质检</h2>
-              <p class="sub">左边填产品与竞品语料，右边改文案、看体检。质检是<b>机械判定</b>（字符数 / 促销词 / 特殊符号 / 保证性用语 / 站外引流），不靠模型「觉得没问题」。</p>
+              <p class="sub">素材中心填语料 → 文案编辑改稿看体检 → 进阶与规则查细节。质检是<b>机械判定</b>（字符数 / 促销词 / 特殊符号 / 保证性用语 / 站外引流），不靠模型「觉得没问题」。</p>
             </div>
             <div class="vhead-act">
-              <button class="btn sm" id="btnDraft">生成草稿</button>
               <button class="btn primary sm" id="btnLintDraft">生成并质检</button>
             </div>
           </header>
+
+          <details class="drawer" id="srcDrawer" open>
+            <summary><b>素材中心 · 页面抓取 / 粘贴 / VOC / 历史</b><span>不抓也能在下面手填；CSV 与竞品词也在本模式里</span></summary>
+            <div class="drawer-body">
+              <p class="hint" style="margin:0 0 10px">不做服务端爬虫（会被反爬拦、且抓到的价格/评价未必与真实所见一致）。改用两条<b>用户侧</b>路径，输出同一份数据结构。</p>
+              
+              <div class="card">
+              <h3>方式 A · 书签脚本（推荐，选择器来自实战项目）</h3>
+              <p class="hint">同一个书签<b>自适应两种页面</b>：在<b>商品详情页</b>点 → 抓单条完整数据（含五点/规格/BSR）；在<b>搜索结果页</b>点 → 一次抓整页商品（标题/价格/评分/评论数/ASIN），做竞品对比用这个最省事。</p>
+              <ol style="font-size:13px;color:var(--slate-700);padding-left:20px;line-height:1.9">
+              <li>把下面这个链接<b>拖到浏览器书签栏</b>（或右键复制，新建一个书签并粘贴到网址栏）</li>
+              <li>打开亚马逊的<b>商品详情页</b>，或搜一个词停在<b>搜索结果页</b></li>
+              <li>点这个书签 → 结构化数据进剪贴板</li>
+              <li>回到本页「方式 B」的框里粘贴 → 点「解析」</li>
+              </ol>
+              <div class="rowline" style="margin:12px 0">
+              <!-- 静态内容只放文字：图标由 renderBookmarklet() 从 ICONS 注册表一起注入（避免图形写两份） -->
+              <a class="btn primary" id="bmLink" href="#">抓取亚马逊商品</a>
+              <button class="btn ghost sm" id="bmCopy">复制书签脚本</button>
+              </div>
+              <details>
+              <summary style="cursor:pointer;font-size:12.5px;color:var(--slate-600)">查看脚本源码与选择器出处</summary>
+              <pre class="code" id="bmSrc" style="margin-top:10px"></pre>
+              <!-- 选择器清单原来是首屏一个紫色提示框：对第一次用的人全是 #productTitle 这种噪音，
+              对想改脚本的人又应该紧挨着源码。放进同一个折叠块，两边都更合适。 -->
+              <div class="note info" style="margin-top:10px">
+              选择器合并自两个实战项目：<code>#productTitle</code>、<code>#feature-bullets</code> / <code>#productFactsDesktopExpander</code>、
+              <code>#productDescription</code>、<code>#productDetails_expanderTables_depth*Sections</code> + <code>.a-keyvalue.prodDetTable</code>、
+              <code>#bylineInfo</code>、<code>#landingImage</code> 与 <code>data-old-hires</code> 高清图。<code>/dp/(ASIN)</code> 正则同源。
+              </div>
+              </details>
+              </div>
+              
+              <div class="card">
+              <h3>方式 B · 粘贴内容</h3>
+              <p class="hint">自动识别四种输入：书签脚本产出的 <b>JSON</b>（详情页或搜索结果页）、页面源码 <b>HTML</b>（右键"查看网页源代码"后全选复制，搜索结果页也认）、或纯文本。</p>
+              <label class="f"><span>粘贴框</span>
+              <textarea class="field" id="pasteBox" rows="9" placeholder='{"title":"...","bullets":["..."], ...} 或 {"kind":"search","items":[...]} 或 <html>...</html> 或纯文本'></textarea></label>
+              <div class="rowline">
+              <button class="btn primary sm" id="btnParse">解析</button>
+              <button class="btn ghost sm" id="btnClearPaste">清空</button>
+              <button class="btn ghost sm" id="btnExportProduct">导出 JSON</button>
+              </div>
+              <div class="hint" style="margin-top:6px">粘的是<b>搜索结果页</b>时，解析结果会变成「整页商品表」——可以直接整页送去多竞品对比。</div>
+              <div id="captureOut" style="margin-top:14px"></div>
+              </div>
+              
+              <!-- 评论分析：书签脚本抓到的首屏评论在这里变成痛点/好评/疑问三张清单。
+              放在「方式 B」后面而不是新开一页：它是采集的**下游**，不是独立功能。 -->
+              <div class="card" id="vocCard" hidden>
+              <div class="card-h">
+              <h3>评论分析（VOC）</h3>
+              <span class="chip" id="vocSample">—</span>
+              </div>
+              <div id="vocOut"></div>
+              </div>
+              
+              <!-- 同 ASIN 的历史：价格 / 星级 / 评论数 / BSR。少于 2 条就照实说"画不出趋势"。 -->
+              <div class="card" id="snapCard" hidden>
+              <div class="card-h">
+              <h3>这个 ASIN 的历史</h3>
+              <span class="chip" id="snapCount">—</span>
+              </div>
+              <div class="rowline" style="margin-bottom:8px">
+              <button class="btn sm primary" id="btnSnapSave">记一条快照</button>
+              <button class="btn ghost sm" id="btnSnapRefresh">刷新</button>
+              <span class="hint" id="snapMsg" style="margin:0"></span>
+              </div>
+              <div id="snapOut"></div>
+              </div>
+              
+              <div class="card">
+              <h3>刚采集的数据</h3>
+              <p class="hint">采集结果会自动存进<b>本地产物</b>（浏览器 IndexedDB），刷新页面不丢；也可以在这里手动存一份快照。</p>
+              <div class="rowline">
+              <button class="btn sm" id="btnSaveCapture">保存当前采集结果</button>
+              <span id="captureSaved" class="hint" style="margin:0"></span>
+              </div>
+              </div>
+              
+            </div>
+          </details>
 
           <div class="workbench">
             <!-- ═══ 左：输入 ═══ -->
@@ -629,13 +769,14 @@ node tools/browser-selftest.mjs    # 202 条：真浏览器端到端
                 </div>
 
                 <div class="rowline act">
-                  <button class="btn primary sm" id="btnLint">跑质检</button>
+                  <button class="btn primary sm" id="btnLint">重新质检</button>
                   <button class="btn sm" id="btnExportFields">导出后台字段</button>
                   <button class="btn ghost sm" id="btnMore" aria-expanded="false">更多 ▾</button>
                 </div>
 
                 <div id="morePanel" hidden>
                   <div class="rowline" style="margin-top:2px">
+                    <button class="btn ghost sm" id="btnDraft">生成草稿（不质检）</button>
                     <button class="btn ghost sm" id="btnExportCsv">导出 Flat File CSV</button>
                     <button class="btn ghost sm" id="btnPrecheck">上传前预校验</button>
                     <button class="btn ghost sm" id="btnCopyFields">复制为文本</button>
@@ -807,96 +948,26 @@ node tools/browser-selftest.mjs    # 202 条：真浏览器端到端
     </section>
 
     <!-- ── 数据采集 ── -->
-    <section class="view" data-view="capture">
-      <div class="pane-scroll">
-        <div class="pane-narrow">
-          <h2 class="sec">亚马逊商品数据采集</h2>
-          <p class="sub">不做服务端爬虫（会被反爬拦、且抓到的价格/评价未必与真实所见一致）。改用两条<b>用户侧</b>路径，输出同一份数据结构。</p>
-
-          <div class="card">
-            <h3>方式 A · 书签脚本（推荐，选择器来自实战项目）</h3>
-            <p class="hint">同一个书签<b>自适应两种页面</b>：在<b>商品详情页</b>点 → 抓单条完整数据（含五点/规格/BSR）；在<b>搜索结果页</b>点 → 一次抓整页商品（标题/价格/评分/评论数/ASIN），做竞品对比用这个最省事。</p>
-            <ol style="font-size:13px;color:var(--slate-700);padding-left:20px;line-height:1.9">
-              <li>把下面这个链接<b>拖到浏览器书签栏</b>（或右键复制，新建一个书签并粘贴到网址栏）</li>
-              <li>打开亚马逊的<b>商品详情页</b>，或搜一个词停在<b>搜索结果页</b></li>
-              <li>点这个书签 → 结构化数据进剪贴板</li>
-              <li>回到本页「方式 B」的框里粘贴 → 点「解析」</li>
-            </ol>
-            <div class="rowline" style="margin:12px 0">
-              <!-- 静态内容只放文字：图标由 renderBookmarklet() 从 ICONS 注册表一起注入（避免图形写两份） -->
-              <a class="btn primary" id="bmLink" href="#">抓取亚马逊商品</a>
-              <button class="btn ghost sm" id="bmCopy">复制书签脚本</button>
-            </div>
-            <details>
-              <summary style="cursor:pointer;font-size:12.5px;color:var(--slate-600)">查看脚本源码与选择器出处</summary>
-              <pre class="code" id="bmSrc" style="margin-top:10px"></pre>
-              <!-- 选择器清单原来是首屏一个紫色提示框：对第一次用的人全是 #productTitle 这种噪音，
-                   对想改脚本的人又应该紧挨着源码。放进同一个折叠块，两边都更合适。 -->
-              <div class="note info" style="margin-top:10px">
-                选择器合并自两个实战项目：<code>#productTitle</code>、<code>#feature-bullets</code> / <code>#productFactsDesktopExpander</code>、
-                <code>#productDescription</code>、<code>#productDetails_expanderTables_depth*Sections</code> + <code>.a-keyvalue.prodDetTable</code>、
-                <code>#bylineInfo</code>、<code>#landingImage</code> 与 <code>data-old-hires</code> 高清图。<code>/dp/(ASIN)</code> 正则同源。
-              </div>
-            </details>
-          </div>
-
-          <div class="card">
-            <h3>方式 B · 粘贴内容</h3>
-            <p class="hint">自动识别四种输入：书签脚本产出的 <b>JSON</b>（详情页或搜索结果页）、页面源码 <b>HTML</b>（右键"查看网页源代码"后全选复制，搜索结果页也认）、或纯文本。</p>
-            <label class="f"><span>粘贴框</span>
-              <textarea class="field" id="pasteBox" rows="9" placeholder='{"title":"...","bullets":["..."], ...} 或 {"kind":"search","items":[...]} 或 <html>...</html> 或纯文本'></textarea></label>
-            <div class="rowline">
-              <button class="btn primary sm" id="btnParse">解析</button>
-              <button class="btn ghost sm" id="btnClearPaste">清空</button>
-              <button class="btn ghost sm" id="btnExportProduct">导出 JSON</button>
-            </div>
-            <div class="hint" style="margin-top:6px">粘的是<b>搜索结果页</b>时，解析结果会变成「整页商品表」——可以直接整页送去多竞品对比。</div>
-            <div id="captureOut" style="margin-top:14px"></div>
-          </div>
-
-          <!-- 评论分析：书签脚本抓到的首屏评论在这里变成痛点/好评/疑问三张清单。
-               放在「方式 B」后面而不是新开一页：它是采集的**下游**，不是独立功能。 -->
-          <div class="card" id="vocCard" hidden>
-            <div class="card-h">
-              <h3>评论分析（VOC）</h3>
-              <span class="chip" id="vocSample">—</span>
-            </div>
-            <div id="vocOut"></div>
-          </div>
-
-          <!-- 同 ASIN 的历史：价格 / 星级 / 评论数 / BSR。少于 2 条就照实说"画不出趋势"。 -->
-          <div class="card" id="snapCard" hidden>
-            <div class="card-h">
-              <h3>这个 ASIN 的历史</h3>
-              <span class="chip" id="snapCount">—</span>
-            </div>
-            <div class="rowline" style="margin-bottom:8px">
-              <button class="btn sm primary" id="btnSnapSave">记一条快照</button>
-              <button class="btn ghost sm" id="btnSnapRefresh">刷新</button>
-              <span class="hint" id="snapMsg" style="margin:0"></span>
-            </div>
-            <div id="snapOut"></div>
-          </div>
-
-          <div class="card">
-            <h3>刚采集的数据</h3>
-            <p class="hint">采集结果会自动存进<b>本地产物</b>（浏览器 IndexedDB），刷新页面不丢；也可以在这里手动存一份快照。</p>
-            <div class="rowline">
-              <button class="btn sm" id="btnSaveCapture">保存当前采集结果</button>
-              <span id="captureSaved" class="hint" style="margin:0"></span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
+    
 
     <!-- ── 图片库 ── -->
-    <section class="view" data-view="library">
+        <!-- ── 我的产出（图片 + 记录，两套存储一个入口） ── -->
+    <section class="view" data-view="assets">
       <div class="pane-scroll">
         <div class="pane-wide">
-          <h2 class="sec">生图结果库</h2>
-          <p class="sub">这里列的是本机 <code>data/gen/</code> 里的真实文件 —— 关掉浏览器也还在，不依赖页面状态。<b>文件都留在你自己的机器上，没有任何上传。</b></p>
+          <header class="vhead">
+            <div class="vhead-main">
+              <h2 class="sec">我的产出</h2>
+              <p class="sub">两套存储、一个入口：<b>图片</b>在本机 <code>data/gen/</code>，关掉浏览器也还在；<b>记录</b>在浏览器 IndexedDB，可导出 JSON 带走。<b>都不上传，API Key 也不在里面。</b></p>
+            </div>
+          </header>
 
+          <div class="ftabs" id="assetsTabs" style="margin-bottom:14px">
+            <button data-atab="images" class="on">图片 · 本机文件</button>
+            <button data-atab="records">记录 · 浏览器 IndexedDB</button>
+          </div>
+
+          <div class="apane" data-apane="images">
           <div class="card">
             <div class="rowline">
               <button class="btn primary sm" id="btnLibRefresh">刷新列表</button>
@@ -922,6 +993,31 @@ node tools/browser-selftest.mjs    # 202 条：真浏览器端到端
               本地服务没在跑，所以看不到图片库。<b>图片本身没有丢</b> —— 启动 <code>node server.mjs</code> 后点「刷新列表」即可。
             </div>
             <div id="libGrid" class="lib-grid"></div>
+          </div>
+        
+          </div>
+
+          <div class="apane" data-apane="records" hidden>
+          <div class="card">
+            <div id="vaultStat" class="hint"></div>
+            <div class="rowline" style="margin-top:10px">
+              <button class="btn primary sm" id="btnVaultRefresh">刷新</button>
+              <button class="btn sm" id="btnVaultExport">导出全部（JSON）</button>
+              <button class="btn ghost sm" id="btnVaultImport">导入 JSON</button>
+              <button class="btn ghost sm" id="btnVaultClear">清空全部</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>历史记录</h3>
+            <p class="hint">按时间倒序，每类最多保留 60 条（超了淘汰最旧的）。导出后可以换台电脑导入。<br>
+              同一件商品抓过两次以上时，勾选两条 → <b>对比快照</b>，看对方改了哪些字段（标题 / 价格 / 五点 / 评分…）。
+              对比只比<b>你两次抓到的内容</b>，不猜改动原因。</p>
+            <div id="vaultDiffCtl" style="margin-bottom:8px"></div>
+            <div id="vaultList"></div>
+            <div id="vaultDiff"></div>
+          </div>
+        
           </div>
         </div>
       </div>
@@ -1037,34 +1133,7 @@ node tools/browser-selftest.mjs    # 202 条：真浏览器端到端
     </section>
 
     <!-- ── 本地产物 ── -->
-    <section class="view" data-view="vault">
-      <div class="pane-scroll">
-        <div class="pane-narrow">
-          <h2 class="sec">本地产物（浏览器里）</h2>
-          <p class="sub">采集到的竞品数据、算出来的图像方案、质检报告、覆盖度结果 —— 都存在<b>本机浏览器的 IndexedDB</b> 里，刷新/关页面都不会丢。产物可以导出成 JSON 带走，<b>但 API Key 不在里面</b>（密钥与产物刻意分开存）。</p>
-
-          <div class="card">
-            <div id="vaultStat" class="hint"></div>
-            <div class="rowline" style="margin-top:10px">
-              <button class="btn primary sm" id="btnVaultRefresh">刷新</button>
-              <button class="btn sm" id="btnVaultExport">导出全部（JSON）</button>
-              <button class="btn ghost sm" id="btnVaultImport">导入 JSON</button>
-              <button class="btn ghost sm" id="btnVaultClear">清空全部</button>
-            </div>
-          </div>
-
-          <div class="card">
-            <h3>历史记录</h3>
-            <p class="hint">按时间倒序，每类最多保留 60 条（超了淘汰最旧的）。导出后可以换台电脑导入。<br>
-              同一件商品抓过两次以上时，勾选两条 → <b>对比快照</b>，看对方改了哪些字段（标题 / 价格 / 五点 / 评分…）。
-              对比只比<b>你两次抓到的内容</b>，不猜改动原因。</p>
-            <div id="vaultDiffCtl" style="margin-bottom:8px"></div>
-            <div id="vaultList"></div>
-            <div id="vaultDiff"></div>
-          </div>
-        </div>
-      </div>
-    </section>
+    
 
     <!-- ── 设置 ── -->
     <section class="view" data-view="settings">
@@ -1082,6 +1151,23 @@ node tools/browser-selftest.mjs    # 202 条：真浏览器端到端
               <button class="btn ghost sm" id="btnRecheck">重新探测</button>
             </div>
             <pre class="code" id="healthOut" style="margin-top:10px">点「重新探测」查看本地服务能力。</pre>
+          </div>
+
+          <!-- Agent 轨迹：不新增视图，挂在诊断页里。目的是让"它拆了哪几步、哪步失败了"
+               能被看见 —— 没有这块，Agent 失败时用户只能看到一句"失败了"。 -->
+          <div class="card" id="agentCard">
+            <h3>Agent 运行轨迹</h3>
+            <p class="hint">把一句话拆成几步工具调用，逐条显示每步成没成、有没有降级、评审挑出了什么问题。<b>不配模型也能跑</b>（走确定性规则计划，只是覆盖面窄一些）。</p>
+            <label class="f"><span>任务</span>
+              <input class="in" id="agentGoal" placeholder="例如：帮我质检这条 listing 并看关键词覆盖">
+              <small>会用「文案与质检」页当前填的内容作为上下文；没填也能跑，只是结论会明说数据不足。</small></label>
+            <div class="rowline">
+              <button class="btn primary sm" id="btnAgentRun">运行</button>
+              <button class="btn ghost sm" id="btnAgentStop" disabled>停止</button>
+              <span class="hint" id="agentStatus" style="margin:0">还没运行</span>
+            </div>
+            <div id="agentSteps" class="agentsteps"></div>
+            <div id="agentHistory" class="agenthist"></div>
           </div>
 
           <div class="card">
@@ -1188,9 +1274,9 @@ node server.mjs
 
 #### `server.mjs`
 
-> 零依赖 HTTP 服务：25 个接口、静态白名单、Host / 同源校验、SSRF 拦截、配置原子写、SSE 转发
+> 零依赖 HTTP 服务：26 个接口、静态白名单、Host / 同源校验、SSRF 拦截、配置原子写、SSE 转发
 >
-> 2514 行｜123.4 KB｜sha256:fad3f671db
+> 3004 行｜157.1 KB｜sha256:aebf4b2397
 
 ````javascript
 #!/usr/bin/env node
@@ -1238,21 +1324,28 @@ node server.mjs
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import crypto from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 // zlib 只在打包下载那一条路径上用得到，且 wrap 在 assets/zip.js 里做了运行时可探测，
 // 所以这里不需要再引 child_process 之类的东西（原来那个 execFileSync 是死导入）。
 
 import {
-  composeImg2ImgPrompt, TEMPLATES, PIXEL_TO_RATIO, resolveSendSize,   // 其余编排能力一律走 orchestrator，不在服务端重写
+  // 🔴 图生图的**判定与组装**只有这一份实现，而且在 `orchestrator.runLocalTurn` 里调用。
+  //    服务端**不再**自己 compose —— 这里再拼一份，就会出现
+  //    "界面显示的 Prompt"与"实际发出去的 Prompt"不是同一段（2026-12-07 实测撞见）。
+  TEMPLATES, PIXEL_TO_RATIO, resolveSendSize,   // 其余编排能力一律走 orchestrator，不在服务端重写
 } from "./assets/prompt-engine.js";
 // 🔴 确定性编排（模板匹配/驱动诊断/Style Lock/主体抽取/简报拼装）只允许有一处实现。
 //    服务端与浏览器端共用 orchestrator，避免"离线修好了、在线还是旧行为"。
-import { runLocalTurn, isGenerateIntent, isPackIntent, isNegative, packPayload } from "./assets/orchestrator.js";
+import { runLocalTurn, isGenerateIntent, isPackIntent, isNegative, packPayload, formatUsageCost } from "./assets/orchestrator.js";
 // 🔴 出网校验与 Host 校验只有这一处实现（自检脚本也从这里取，保证"测的就是跑的那份"）。
 import { assertPublicUrl, allowedHosts, bareHost, downloadPinned } from "./assets/net-guard.js";
 // 零依赖 zip 打包（纯拼接 + node:zlib 的 crc32），供"图片库打包下载"用
 import { buildZip } from "./assets/zip.js";
+// 🔴 成图后处理的**判断层**只在这一份纯函数里；Python 脚本只执行这里拍板的像素动作。
+import { auditPixels, classifyBackground, detectWatermarkSuspect, decidePostprocess } from "./assets/image-audit.js";
 // 竞品数据源：实时抓 Amazon Best Sellers（Node 内置 https，零第三方依赖）。
 // 🔴 出网白名单与缓存只有这一个实现，服务端与自检都从这里取。
 //    DEFAULT_SITE 也必须从模块拿 —— 界面下拉框的第一项就是它拼出来的，
@@ -1274,6 +1367,13 @@ import { toCsv } from "./assets/csv.js";
 //    否则"换个数据源"就得改传输层，改错一次就是全网通。
 import { HttpMcp, HttpMcpError } from "./assets/mcp-http.js";
 import { normalizeTerms } from "./assets/term-normalize.js";
+// Agent 层：工具注册表 / 规划器 / 执行器 / 事件日志。
+// 🔴 这里只接线，判断逻辑全在 agent/*.mjs 里（都能在 Node 里直接 import 断言）。
+import { registry } from "./agent/index.mjs";
+import { PROMPT_VERSION } from "./agent/planner.mjs";
+import { runAgent } from "./agent/loop.mjs";
+import { createRunLog } from "./agent/runlog.mjs";
+import { createMemory } from "./agent/memory.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
@@ -1403,12 +1503,36 @@ const imgCfg = () => ({
   // strict（默认）= 同步模式按方向吸附到三种画布；free = 原样发送 RATIO_PIXELS
   syncSizeMode: getEnv("IMG_SYNC_SIZE_MODE", "strict"),
   chatModel: getEnv("IMG_CHAT_MODEL", "agnes-2.0-flash"),
+  // 🔴 只有在服务商侧已经允许免水印（智谱：个人中心签免责声明）时才置 1。
+  //    默认 0：水印命中就进待复核，绝不在代码里擦水印冒充"可直用"。
+  watermarkHandled: String(getEnv("WATERMARK_HANDLED", "0")) === "1",
+  /**
+   * 🔴 参考图字段名 —— **默认空 = 该上游不接受图片输入**。
+   *
+   * 2026-12-07 实测 + 官方文档核实：智谱 `/images/generations` 的请求体只有
+   * model / prompt / quality / size / watermark_enabled / user_id，**没有任何图片输入字段**
+   * （模型介绍页写死"输入模态：文本"）。我们原来发的 `image_urls` 被上游**静默忽略** ——
+   * 于是"图生图"在界面上显示成功，实际模型从没见过那张图，重新设计了一个产品。
+   * 这是比 429 更坏的一类失败：没有任何报错。
+   *
+   * 换到确实支持参考图的上游时，在 .env.local 里设：
+   *   IMG_IMG2IMG_FIELD=image_url     # 单数字段（部分兼容实现用这个）
+   *   IMG_IMG2IMG_FIELD=image_urls    # 数组字段
+   * 不设 = 不发图片、也不在 Prompt 里写"参考图是唯一事实源"，并明确告知用户。
+   */
+  referenceField: (getEnv("IMG_IMG2IMG_FIELD", "") || "").trim(),
 });
-const llmCfg = () => ({
-  baseUrl: (getEnv("CHAT_BASE_URL", "") || getEnv("IMG_BASE_URL", "")).replace(/\/$/, ""),
-  model: getEnv("CHAT_MODEL", ""),
-  apiKey: getEnv("CHAT_API_KEY", "") || getEnv("IMG_API_KEY", ""),
-});
+const llmCfg = () => {
+  // 🔴 自检专用硬开关：浏览器端到端测试要的是**确定性**，不能让真实 LLM 的响应时间
+  //    决定断言红绿（实测 6s 内没回就把 Agent 面板判成"没跑起来"）。
+  //    关掉 LLM 后 Planner 走本地规则兜底，行为稳定，页面依然能完整跑一遍。
+  if (process.env.LISTING_NO_LLM === "1") return { baseUrl: "", model: "", apiKey: "" };
+  return {
+    baseUrl: (getEnv("CHAT_BASE_URL", "") || getEnv("IMG_BASE_URL", "")).replace(/\/$/, ""),
+    model: getEnv("CHAT_MODEL", ""),
+    apiKey: getEnv("CHAT_API_KEY", "") || getEnv("IMG_API_KEY", ""),
+  };
+};
 
 /* ─────────────────── 只读演示模式（公网部署）───────────────────
  * 原实现只把 /api/config 关了，其余"写磁盘 / 花额度"的入口照开：
@@ -1441,6 +1565,9 @@ const WRITE_ROUTES = [
   ["POST", "/api/snapshots"],
   // 抠图代理：用站长本机的 rembg 服务出图（可能吃 CPU 几十秒），线上演示版一律关。
   ["POST", "/api/plugins/rembg"],
+  // Agent：规划阶段可能调模型（花额度），执行阶段会出网抓榜单。演示版一律关。
+  ["POST", "/api/agent/run"],
+  ["POST", "/api/agent/stream"],
 ];
 const isWriteRoute = (p, method) => WRITE_ROUTES.some(([m, path]) => m === method && path === p);
 
@@ -1633,6 +1760,67 @@ function notConfigured(res, error, hint) {
   return json(res, 400, { ok: false, code: "not-configured", error, ...(hint ? { hint } : {}) });
 }
 
+/**
+ * 「上游真的挂了」的唯一出口：502 + code=upstream。
+ *
+ * 🔴 为什么单独一个函数：出图 / 对话 / 识图三处都调上游，三处的失败原因只有两类
+ *    （本站没配 Key → 400 not-configured；上游自己出问题 → 502 upstream）。
+ *    同一类语义必须同一个状态码同一个 code，否则调用方要按接口各写一套判断。
+ *
+ * 🔴 为什么不是 500：500 的意思是"本站自己坏了" —— 监控会告警本站、调用方会重试、
+ *    外部集成会当成事故。上游 401 / 超时 / 返回体不对，锅不在本站。
+ *
+ * 🔴 哪些算「上游挂了」：上游返回非 2xx、上游返回体不符合预期（缺 data[0]）、
+ *    任务失败、轮询超时、以及**连都连不上**（DNS 失败 / 拒绝连接 / 超时）。
+ *    最后这一类以前是裸 Error，冒到最外层变成 500 —— 本站背了上游的锅。
+ */
+function upstreamError(message) {
+  const e = new Error(message);
+  e.status = 502;
+  e.code = "upstream";
+  return e;
+}
+
+/**
+ * 调上游的唯一入口：网络层失败（连不上 / 超时）统一翻译成 502 upstream。
+ *
+ * 🔴 客户端自己断开不算上游故障：那种情况下 outer signal 已 aborted，
+ *    响应根本没人收（abortOnDisconnect 会 abort），原样抛出即可。
+ *    上游超时**算**上游故障 —— 它没在约定时间内给结果。
+ */
+/**
+ * 出网统一入口：超时 + 网络错误翻译 + **429/503 退避重试一次**。
+ *
+ * 🔴 为什么要重试：2026-12-07 实测，同一分钟内 `/api/llm` 与 `/api/vision`
+ *    连续被上游 429（`该模型当前访问量过大`）。429 的语义是"这次请求**没被受理**"，
+ *    重试不会重复扣费、也不会重复出图 —— 与"已经跑了一半超时"是两回事。
+ *    只重试 429/503，只重试一次，间隔 1.2s：再多就是拿用户的额度去赌上游。
+ *    可用 `UPSTREAM_RETRY=0` 关掉（自检里靠它保证"调用次数可数"）。
+ */
+async function fetchUpstream(url, opts = {}, timeoutMs = 180000, outer = null) {
+  const retryable = (status) => status === 429 || status === 503;
+  const retryOn = String(getEnv("UPSTREAM_RETRY", "1")) !== "0";
+  try {
+    const first = await fetchWithTimeout(url, opts, timeoutMs, outer);
+    if (retryOn && retryable(first.status) && !(outer && outer.aborted)) {
+      // 429/503 的响应体不读也罢，但要把连接放掉，避免占着 socket
+      try { await first.arrayBuffer(); } catch { /* ignore */ }
+      await new Promise((r) => setTimeout(r, 1200));
+      if (outer && outer.aborted) throw new Error("客户端已断开，停止重试");
+      return await fetchWithTimeout(url, opts, timeoutMs, outer);
+    }
+    return first;
+  } catch (e) {
+    if (outer && outer.aborted) throw e;   // 客户端断开了，不是上游的锅
+    // 🔴 "fetch failed" 是 undici 的原文，用户看不懂。这里说清是网络层失败，
+    //    并带上底层原因（DNS / 拒绝连接 / 超时），排查时不用去猜。
+    const raw = e && e.message ? e.message : String(e);
+    const cause = e && e.cause && e.cause.code ? `（${e.cause.code}）` : "";
+    const detail = /timeout|超时/i.test(raw) ? "请求超时" : /fetch failed/i.test(raw) ? "连不上上游" : raw;
+    throw upstreamError(`上游请求失败：${detail}${cause}`);
+  }
+}
+
 const JSON_CT = /^application\/(?:[\w.+-]+\+)?json\b/i;
 
 /**
@@ -1671,15 +1859,14 @@ function keyToPath(key) {
   return path.join(dir, rel);
 }
 
-function inferExt(contentType, filename) {
-  const m = /\.(png|jpe?g|webp|gif)$/i.exec(filename || "");
-  if (m) return m[1].toLowerCase() === "jpg" ? "jpg" : m[1].toLowerCase();
-  if (/png/.test(contentType || "")) return "png";
-  if (/jpe?g/.test(contentType || "")) return "jpg";
-  if (/webp/.test(contentType || "")) return "webp";
-  if (/gif/.test(contentType || "")) return "gif";
-  return "png";
-}
+/**
+ * 🔴 这里原来有个 inferExt(contentType, filename) —— 按响应头/路径猜图片扩展名。
+ *    已删除（2026-12-07）：实测智谱 GLM-Image 返回的是 JPEG，但响应头是
+ *    application/octet-stream、路径也没有后缀 → 猜成 .png → 图存成 .png 但内容是 JPEG。
+ *    后果是后处理脚本解码失败，每张真图都进「待复核」，出图功能等于半残。
+ *    现在统一用 sniffImage() **按文件头**判断，和上传接口同一份实现。
+ *    保留这个注释是提醒后来人：别再写第二份"猜扩展名"的逻辑。
+ */
 
 /**
  * 带超时的 fetch，并支持**外部中断**（客户端断开）。
@@ -1792,7 +1979,7 @@ function detectMode(baseUrl, explicit) {
   return /apimart/i.test(baseUrl) ? "async" : "sync";
 }
 
-async function callImageAPI({ prompt, size, imageDataUri, onProgress, signal }) {
+async function callImageAPI({ prompt, size, imageDataUri, referenceField = "", onProgress, signal }) {
   const cfg = imgCfg();
   if (!cfg.baseUrl || !cfg.apiKey) throw httpError(400, "缺少 IMG_BASE_URL / IMG_API_KEY 配置", "not-configured");
   const mode = detectMode(cfg.baseUrl, cfg.mode);
@@ -1802,65 +1989,82 @@ async function callImageAPI({ prompt, size, imageDataUri, onProgress, signal }) 
 
   if (mode === "async") {
     const payload = { model: cfg.model, prompt, n: 1, size: send.sent, resolution: cfg.resolution };
-    if (imageDataUri) payload.image_urls = [imageDataUri];
-    const resp = await fetchWithTimeout(endpoint, {
+    // 🔴 字段名由配置决定，且**没配就不发** —— 见 imgCfg().referenceField 的注释：
+    //    智谱官方接口不收图片，硬发 `image_urls` 会被静默忽略（看起来成功，实际没用上参考图）。
+    if (imageDataUri && referenceField) {
+      payload[referenceField] = referenceField === "image_urls" ? [imageDataUri] : imageDataUri;
+    }
+    const resp = await fetchUpstream(endpoint, {
       method: "POST",
       headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json", "User-Agent": UA },
       body: JSON.stringify(payload),
     }, 60000, signal);
     const j = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(`提交失败 HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}`);
-    if (j.code && j.code !== 200) throw new Error(`提交失败 code=${j.code}: ${j?.error?.message || JSON.stringify(j).slice(0, 200)}`);
+    if (!resp.ok) throw upstreamError(`提交失败 HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}`);
+    if (j.code && j.code !== 200) throw upstreamError(`提交失败 code=${j.code}: ${j?.error?.message || JSON.stringify(j).slice(0, 200)}`);
     const taskId = j?.data?.[0]?.task_id;
-    if (!taskId) throw new Error(`提交响应缺少 task_id: ${JSON.stringify(j).slice(0, 200)}`);
+    if (!taskId) throw upstreamError(`提交响应缺少 task_id: ${JSON.stringify(j).slice(0, 200)}`);
     onProgress?.(`任务已提交 task_id=${taskId}，等待 12s 后开始轮询…`);
     await sleep(12000, signal);
     const started = Date.now();
     while (Date.now() - started < 180000) {
       if (signal?.aborted) throw signal.reason || new Error("客户端已断开，停止轮询");
-      const q = await fetchWithTimeout(`${cfg.baseUrl}/tasks/${taskId}`, {
+      const q = await fetchUpstream(`${cfg.baseUrl}/tasks/${taskId}`, {
         headers: { Authorization: `Bearer ${cfg.apiKey}`, "User-Agent": UA },
       }, 30000, signal);
       const t = await q.json().catch(() => ({}));
       const d = t.data || {};
       if (d.status === "completed") {
         const url = d?.result?.images?.[0]?.url?.[0];
-        if (!url) throw new Error(`任务完成但没拿到图片 URL: ${JSON.stringify(d).slice(0, 200)}`);
-        onProgress?.(`任务完成，耗时 ${d.actual_time ?? "?"}s，费用 $${(d.cost ?? 0).toFixed(4)}`);
-        return { imageUrl: url, mode: "async", cost: d.cost, actualTime: d.actual_time, sizeSent: send.sent, ratio: send.ratio, sizeNote: send.note };
+        if (!url) throw upstreamError(`任务完成但没拿到图片 URL: ${JSON.stringify(d).slice(0, 200)}`);
+        // 🔴 成本三态：上游给了数字就照实给；**没给就写 null**。
+        //    原来的 `d.cost ?? 0` 把「上游没返回成本」渲染成 $0.0000 ——
+        //    跟「真花了 0 块」不可区分，用户以为没花钱，实际服务端可能已经扣了钱。
+        onProgress?.(`任务完成，耗时 ${d.actual_time ?? "?"}s，${formatUsageCost(d.cost ?? null)}`);
+        return { imageUrl: url, mode: "async", cost: d.cost ?? null, actualTime: d.actual_time, sizeSent: send.sent, ratio: send.ratio, sizeNote: send.note };
       }
-      if (d.status === "failed") throw new Error(`任务失败：${d?.error?.message || JSON.stringify(d).slice(0, 200)}`);
+      if (d.status === "failed") throw upstreamError(`任务失败：${d?.error?.message || JSON.stringify(d).slice(0, 200)}`);
       onProgress?.(`轮询中… status=${d.status} progress=${d.progress ?? 0}% elapsed=${((Date.now() - started) / 1000).toFixed(0)}s`);
       await sleep(4000, signal);
     }
-    throw new Error(`任务 ${taskId} 轮询超时（180s）`);
+    throw upstreamError(`任务 ${taskId} 轮询超时（180s）`);
   }
 
   // 同步模式（OpenAI 兼容）
   const payload = { model: cfg.model, prompt, n: 1, size: send.sent };
-  if (imageDataUri) payload.image_urls = [imageDataUri];
-  const resp = await fetchWithTimeout(endpoint, {
+  // 已签免责声明的服务商才会返回无水印图；未签时这个参数为 false 也不会生效。
+  if (cfg.watermarkHandled) payload.watermark_enabled = false;
+  if (imageDataUri && referenceField) {
+    payload[referenceField] = referenceField === "image_urls" ? [imageDataUri] : imageDataUri;
+  }
+  const resp = await fetchUpstream(endpoint, {
     method: "POST",
     headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json", "User-Agent": UA },
     body: JSON.stringify(payload),
   }, 180000, signal);
   const j = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}`);
+  if (!resp.ok) throw upstreamError(`HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}`);
   const item = j?.data?.[0];
-  if (!item) throw new Error(`响应缺少 data[0]: ${JSON.stringify(j).slice(0, 200)}`);
+  if (!item) throw upstreamError(`响应缺少 data[0]: ${JSON.stringify(j).slice(0, 200)}`);
   if (item.b64_json) {
-    return { imageB64: item.b64_json, mode: "sync", sizeSent: send.sent, ratio: send.ratio, sizeNote: send.note };
+    // 🔴 同步模式（OpenAI 兼容）上游**根本不返回成本**。这里显式给 cost: null，
+    //    而不是省略字段 —— 省略会让调用方把「没有这个字段」与「成本是 0」混为一谈。
+    return { imageB64: item.b64_json, mode: "sync", cost: null, sizeSent: send.sent, ratio: send.ratio, sizeNote: send.note };
   }
-  if (item.url) return { imageUrl: item.url, mode: "sync", sizeSent: send.sent, ratio: send.ratio, sizeNote: send.note };
-  throw new Error("响应既没有 b64_json 也没有 url");
+  if (item.url) return { imageUrl: item.url, mode: "sync", cost: null, sizeSent: send.sent, ratio: send.ratio, sizeNote: send.note };
+  throw upstreamError("响应既没有 b64_json 也没有 url");
 }
 
 async function downloadToGen(url, b64) {
   const name = `${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
   if (b64) {
-    const ext = "png";
-    const file = `${name}.${ext}`;
-    fs.writeFileSync(path.join(GEN, file), Buffer.from(b64, "base64"));
+    // 🔴 同上：base64 解出来的字节也要嗅探，不能一律当 png。
+    //    有些服务商 b64_json 里装的是 JPEG，写成 .png 会让后处理脚本解码失败。
+    const buf = Buffer.from(b64, "base64");
+    const sniff = sniffImage(buf);
+    if (!sniff) throw upstreamError(`上游返回的 base64 图片不是可识别的位图（前 8 字节=${buf.subarray(0, 8).toString("hex")}）`);
+    const file = `${name}.${sniff.ext}`;
+    fs.writeFileSync(path.join(GEN, file), buf);
     return { key: `gen/${file}`, filename: file };
   }
   // 🔴 SSRF 关口 + IP 钉死：url 由**上游服务**给出，不能信。
@@ -1868,8 +2072,15 @@ async function downloadToGen(url, b64) {
   //    校验的 IP 与连的 IP 是同一个，DNS rebinding 的 TOCTOU 窗口关掉了。
   //    每一跳重定向都重新解析 + 重新判内网（原来直接拒绝 3xx，把正常 CDN 跳转也拒了）。
   const dl = await downloadPinned(url, { headers: { "User-Agent": UA }, timeoutMs: 120000 });
-  const ext = inferExt(dl.contentType, new URL(dl.finalUrl || url).pathname);
-  const file = `${name}.${ext}`;
+  // 🔴 扩展名**不信 Content-Type，也不信 URL 路径**，只信文件头。
+  //    实测（2026-12-07）：智谱 GLM-Image 返回的图是 JPEG，但响应头是 application/octet-stream，
+  //    路径也没有后缀 → inferExt 兜底成 .png，图存成 .png 但内容是 JPEG。
+  //    后果是后处理脚本按 PNG 解码 → Pillow 报「图片解码失败」→ 退出码 5 →
+  //    每张真图都进「待复核」，**出图功能等于半残**（图出来了但永远不能直用）。
+  //    所以这里必须按字节嗅探，跟上传接口用同一份 sniffImage，不另写一套判断。
+  const sniff = sniffImage(dl.body);
+  if (!sniff) throw upstreamError(`上游返回的图片不是可识别的位图（content-type=${dl.contentType || "空"}，前 8 字节=${dl.body.subarray(0, 8).toString("hex")}）`);
+  const file = `${name}.${sniff.ext}`;
   fs.writeFileSync(path.join(GEN, file), dl.body);
   return { key: `gen/${file}`, filename: file };
 }
@@ -1886,6 +2097,9 @@ async function handleHealth(req, res) {
       imageKeyConfigured: Boolean(c.baseUrl && c.apiKey),
       imageMode: detectMode(c.baseUrl, c.mode),
       imageModel: c.model || null,
+      // 当前上游到底收不收参考图（由 IMG_IMG2IMG_FIELD 决定）。
+      // 前端"支持参考图"列必须结合这个值，不能只看模板适用性表。
+      imageToImage: Boolean(c.baseUrl && c.apiKey && c.referenceField),
       chat: Boolean(l.baseUrl && l.apiKey && l.model),
       vision: Boolean(c.baseUrl && c.apiKey),
       storage: true,
@@ -1897,6 +2111,8 @@ async function handleHealth(req, res) {
       snapshots: true,
       // 抠图：只有配了 REMBG_URL 才算有（界面据此显示"未启用"而不是"点一下试试"）
       rembg: Boolean(rembgUrl()),
+      // 成图后处理：Python 脚本在不在、有没有被显式关掉（决定"可直用"分流是否生效）
+      postprocess: String(getEnv("POSTPROCESS", "1")) !== "0" && fs.existsSync(path.join(HERE, "tools", "postprocess_image.py")),
     },
     templates: Object.keys(TEMPLATES).length,
   });
@@ -2337,6 +2553,7 @@ async function externalPreflight(req, res, { needKey = true } = {}) {
     // 这句要具体到"去配哪个环境变量"，否则使用者只看到"失败"
     json(res, 400, {
       ok: false,
+      code: "not-configured",
       needKey: true,
       error: `还没配置 ${cfg.label} 的密钥（设置页「外部数据源」，或项目根目录 .env.local 写 ${cfg.keyEnv}=...）`,
     });
@@ -2625,7 +2842,13 @@ async function handleUpload(req, res) {
     const parts = parseMultipart(buf, boundary);
     const filePart = parts.find((p) => /name="file"/i.test(p.headers));
     if (!filePart) return json(res, 400, { error: "缺少 file 字段" });
-    const filename = headerValue(filePart.headers, "filename") || "upload";
+    // 🔴 文件名在 `Content-Disposition: form-data; name="file"; filename="x.png"` 里，
+    //    **不是**独立的一行 `filename:` —— 用 headerValue(headers,"filename") 永远取不到，
+    //    originalName 会恒为 "upload"（2026-12-07 实测发现）。必须从 Content-Disposition 里抠参数。
+    const disp = headerValue(filePart.headers, "Content-Disposition");
+    const rawName = (/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disp) || [])[1] || "";
+    // 只留基名，去掉路径与不可见字符：这个名字会回显到界面，不能带 ../ 或控制字符
+    const filename = path.basename(rawName.replace(/\\/g, "/")).replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 120) || "upload";
     const contentType = headerValue(filePart.headers, "Content-Type") || "";
     if (filePart.body.length > 8 * 1024 * 1024) return json(res, 413, { error: "文件过大（上限 8MB）" });
     const sniff = sniffImage(filePart.body);
@@ -2663,6 +2886,125 @@ function handleBlob(req, res, url) {
   res.end(bytes);
 }
 
+/* ─────────────── 成图后处理（P0：白底归一 + 自动裁切 + 质检分流） ───────────────
+ * 参考 `_repos/ecom-details-image` 的生成脚本：它只做「调接口 → 下载落盘」，
+ * 后半段（铺白 / 裁切 / 占幅 / 水印关口）在这里补齐。
+ *
+ * 🔴 分工铁律：
+ *   · 判断在 assets/image-audit.js（Node 与浏览器共用一份纯函数）；
+ *   · tools/postprocess_image.py 只做像素变换，不自己决定"这算不算白底"；
+ *   · 水印只检测、不擦除 —— 去水印得走服务商的免责声明流程。
+ *   · Python 不可用时**不静默放行**：图进 needs-review，原因写清楚。
+ */
+
+function postprocessBin() {
+  const configured = String(getEnv("POSTPROCESS_PYTHON", "") || process.env.PYTHON_BIN || "").trim();
+  return configured || (process.platform === "win32" ? "python" : "python3");
+}
+
+function runPostprocess(args, timeout = 120000) {
+  const r = spawnSync(postprocessBin(), [path.join(HERE, "tools", "postprocess_image.py"), ...args], {
+    encoding: "utf8", timeout, maxBuffer: 8 * 1024 * 1024,
+  });
+  if (r.error) throw new Error(`后处理脚本起不来：${r.error.message}`);
+  const stdout = String(r.stdout || "");
+  let out = {};
+  try { out = JSON.parse(stdout.trim().split("\n").pop() || "{}"); } catch { /* 下面按失败处理 */ }
+  if (r.status !== 0 || !out.ok) {
+    // 🔴 失败时把 stdout / stderr 一起带出来。以前只报「退出码 5」，
+    //    Pillow 到底为什么拒绝解码全靠猜（2026-12-07 实测踩过：JPEG 内容存成 .png；
+    //    2026-12-07 又踩一次：脚本明明输出了 `图片解码失败：…`，但 stdout 没被带出来，
+    //    界面只显示「退出码 5」—— 等于把唯一的证据扔了）。
+    const err = String(r.stderr || "").trim().split("\n").slice(-4).join(" | ");
+    const said = stdout.trim().split("\n").slice(-2).join(" | ");
+    const detail = [err, said].filter(Boolean).join(" ／ ");
+    throw new Error(`${out.error || `后处理退出码 ${r.status}`}${detail ? `（脚本输出：${detail.slice(0, 300)}）` : ""}`);
+  }
+  return out;
+}
+
+/**
+ * 读像素。🔴 刚写完的文件在 Windows 上可能被占用（杀软/索引器），
+ *    表现为 Pillow 报解码失败 —— 那是**瞬时**的，重试一次就好。
+ *    2026-12-07 实测：同一张图失败两次，隔几分钟再跑同一份文件却成功，证据指向文件句柄竞争。
+ *    不重试的话，一张合格的图会莫名其妙掉进「待复核」，而且理由写的是"解码失败"（误导）。
+ */
+function readPixels(sourcePath, rawPath) {
+  try {
+    return runPostprocess(["--raw", sourcePath, rawPath]);
+  } catch {
+    // 同步 sleep 200ms（不引第三方库）：Atomics.wait 在 Node 主线程可用
+    try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200); } catch { /* 退化为立即重试 */ }
+    return runPostprocess(["--raw", sourcePath, rawPath]);
+  }
+}
+
+/** 生成完成后跑一遍后处理；任何异常都降级为「待复核」，绝不标成「可直用」。 */
+async function postprocessGenerated(sourcePath, onProgress = () => {}) {
+  if (String(getEnv("POSTPROCESS", "1")) === "0") {
+    return { ready: false, skipped: true, reasons: ["后处理已通过 POSTPROCESS=0 关闭"], hints: [], key: null, url: null };
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "clx-post-"));
+  try {
+    const raw = path.join(tmp, "src.raw");
+    const first = readPixels(sourcePath, raw);
+    const img = { width: first.w, height: first.h, data: fs.readFileSync(raw) };
+    const bg = classifyBackground(img);
+    const watermark = detectWatermarkSuspect(img);
+    const handled = imgCfg().watermarkHandled;
+    if (handled) {
+      watermark.suspect = false;
+      watermark.reason += "；但 WATERMARK_HANDLED=1（服务商侧已获免水印许可）";
+    }
+    onProgress?.(`后处理判定：背景=${bg.action}（${bg.reason}）；水印线索=${watermark.suspect ? "命中" : handled ? "已获许可" : "无"}`);
+
+    let finalPath = sourcePath;
+    let actionAvailable = true;
+    let bakeError = null;
+    if (bg.action !== "review") {
+      finalPath = path.join(GEN, `${path.basename(sourcePath).replace(/\.[^.]+$/, "")}-main.png`);
+      try {
+        runPostprocess(["--bake", raw, String(first.w), String(first.h), bg.action, finalPath]);
+      } catch (e) {
+        actionAvailable = false;
+        bakeError = e.message;
+        finalPath = sourcePath;
+        onProgress?.(`后处理失败：${bakeError}；原图转待复核`);
+      }
+    }
+
+    const raw2 = path.join(tmp, "final.raw");
+    const second = runPostprocess(["--raw", finalPath, raw2]);
+    const audit = auditPixels(
+      { width: second.w, height: second.h, data: fs.readFileSync(raw2) },
+      { sourceWidth: second.w, sourceHeight: second.h },
+    );
+    const decision = decidePostprocess({ audit, bg, watermark, actionAvailable });
+    if (bakeError) decision.reasons.push(`后处理失败：${bakeError}`);
+
+    // 🔴 成品用文件名前缀分流，不建子目录：图片库、删除、抠图、打包下载都只认 gen/ 根目录，
+    //    建子目录就得同时改四个入口，多一处没改就是"看不见 / 删不掉"的静默故障。
+    const prefix = decision.ready ? "ready-" : "review-";
+    const name = `${prefix}${Date.now()}-${crypto.randomBytes(3).toString("hex")}.png`;
+    fs.copyFileSync(finalPath, path.join(GEN, name));
+    const key = `gen/${name}`;
+    return {
+      ready: decision.ready,
+      reasons: decision.reasons,
+      hints: decision.hints,
+      background: bg.action,
+      watermarkSuspect: watermark.suspect,
+      auditSummary: audit.summary || null,
+      key,
+      url: `/api/blob?key=${encodeURIComponent(key)}`,
+    };
+  } catch (e) {
+    return { ready: false, skipped: true, reasons: [`后处理异常：${e && e.message ? e.message : String(e)}`], hints: [], key: null, url: null };
+  } finally {
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 临时目录清不掉不影响结果 */ }
+  }
+}
+
 async function handleImage(req, res) {
   const t0 = Date.now();
   try {
@@ -2682,9 +3024,19 @@ async function handleImage(req, res) {
     const ac = abortOnDisconnect(res);
     const r = await callImageAPI({ prompt, size, imageDataUri, onProgress: (m) => progress.push(m), signal: ac.signal });
     const { key, filename } = await downloadToGen(r.imageUrl, r.imageB64);
+    const post = await postprocessGenerated(path.join(GEN, filename), (m) => progress.push(m));
     json(res, 200, {
       url: `/api/blob?key=${encodeURIComponent(key)}`,
       filename, key, mode,
+      // 后处理分流：ready = 可直用，needs-review = 有原因待人工确认（绝不静默放行）
+      ready: post.ready,
+      readyUrl: post.url,
+      readyKey: post.key,
+      reviewReasons: post.reasons,
+      reviewHints: post.hints,
+      backgroundAction: post.background,
+      watermarkSuspect: post.watermarkSuspect,
+      auditSummary: post.auditSummary,
       // 实际发出去的尺寸 / 调用方请求的尺寸 / 吸附说明 —— 三个都回传，前端不许自己猜
       size: r.sizeSent || size,
       sizeRequested: size,
@@ -2695,7 +3047,10 @@ async function handleImage(req, res) {
       progress,
     });
   } catch (e) {
-    json(res, e.status || 500, {
+    // 🔴 状态码语义：没配 Key → 400 not-configured；上游挂了 → 502 upstream；
+    //    只有"本站自己坏了"才是 500。三处出口必须一致，调用方才能统一判断。
+    const status = e.status || 500;
+    json(res, status, {
       error: e.message, elapsedMs: Date.now() - t0,
       // code 只在有意义时带上（not-configured / upstream），前端据此决定是"去配置"还是"重试"
       ...(e.code ? { ok: false, code: e.code } : {}),
@@ -2718,7 +3073,7 @@ async function handleVision(req, res) {
 {"product":"产品类型中文描述","colors":["#RRGGBB 颜色名，最多4个"],"material":"材质与纹理","composition":"构图（角度、产品占比%、留白%）","lighting":"光线（方向、强度、色温K）","style":"风格","background":"背景（颜色+材质+道具）","key_features":["可见卖点 2-4 条"],"summary":"一句话（≤60字）"}
 要求：颜色必须用 hex 码，不要写"深绿色"；如果不是产品图如实说明；JSON 必须可解析。`;
 
-    const resp = await fetchWithTimeout(`${cfg.baseUrl}/chat/completions`, {
+    const resp = await fetchUpstream(`${cfg.baseUrl}/chat/completions`, {
       method: "POST",
       headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -2729,19 +3084,28 @@ async function handleVision(req, res) {
       }),
     }, 120000, abortOnDisconnect(res).signal);
     const j = await resp.json().catch(() => ({}));
-    if (!resp.ok) return json(res, 502, { ok: false, code: "upstream", error: `vision HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}` });
+    if (!resp.ok) throw upstreamError(`vision HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}`);
     const raw = j?.choices?.[0]?.message?.content || "";
     let analysis = null;
     try { analysis = JSON.parse(raw.replace(/^```json\s*|\s*```$/g, "")); } catch { /* 保底给原始文本 */ }
-    json(res, 200, { raw, analysis, model: getEnv("IMG_CHAT_MODEL", "agnes-2.0-flash") });
+    // 🔴 usage 原样透传：上游没返就给 null，**不许按字符数或 token 估算**（估算是编数据）。
+    json(res, 200, { raw, analysis, model: getEnv("IMG_CHAT_MODEL", "agnes-2.0-flash"), usage: j?.usage || null });
   } catch (e) {
-    json(res, e.status || 500, { error: e.message });
+    // 🔴 与 /api/image、/api/llm 同一套语义：上游挂了 → 502 + code=upstream；
+    //    只有"本站自己坏了"才是 500（不带 code）。
+    json(res, e.status || 500, { error: e.message, ...(e.code ? { ok: false, code: e.code } : {}) });
   }
 }
 
 async function handleLLM(req, res) {
   try {
     const { system = "", user = "", temperature = 0.6 } = await readJSON(req, { requireJson: true });
+    // 🔴 先校验再出网。没有这一行时，`{prompt:"..."}` 这种拼错字段的请求会一路打到上游，
+    //    拿回智谱的「未正常接收到 prompt 参数」—— 用户看到的是**上游的**报错，
+    //    既浪费一次额度，又把「你参数写错了」伪装成「服务商出问题了」（2026-12-07 实测）。
+    if (!String(user || "").trim()) {
+      return json(res, 400, { ok: false, code: "bad-request", error: "user 必填（这是要润色的正文；字段名是 user，不是 prompt）" });
+    }
     const cfg = llmCfg();
     if (!cfg.baseUrl || !cfg.apiKey || !cfg.model) {
       return notConfigured(
@@ -2750,7 +3114,7 @@ async function handleLLM(req, res) {
         "去「设置」填「AI 润色」那三项，或写进项目根目录的 .env.local 后重启服务。不配也不影响本地规则与 Prompt 生成。",
       );
     }
-    const resp = await fetchWithTimeout(`${cfg.baseUrl}/chat/completions`, {
+    const resp = await fetchUpstream(`${cfg.baseUrl}/chat/completions`, {
       method: "POST",
       headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -2759,10 +3123,150 @@ async function handleLLM(req, res) {
       }),
     }, 120000, abortOnDisconnect(res).signal);
     const j = await resp.json().catch(() => ({}));
-    if (!resp.ok) return json(res, 502, { ok: false, code: "upstream", error: `HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}` });
-    json(res, 200, { text: j?.choices?.[0]?.message?.content || "", model: cfg.model });
+    if (!resp.ok) throw upstreamError(`HTTP ${resp.status}: ${JSON.stringify(j).slice(0, 300)}`);
+    // 🔴 usage 原样透传：上游没返就给 null，**不许按字符数或 token 估算**（估算是编数据）。
+    json(res, 200, { text: j?.choices?.[0]?.message?.content || "", model: cfg.model, usage: j?.usage || null });
   } catch (e) {
-    json(res, e.status || 500, { error: e.message });
+    // 🔴 与 /api/image、/api/vision 同一套语义：上游挂了 → 502 + code=upstream。
+    json(res, e.status || 500, { error: e.message, ...(e.code ? { ok: false, code: e.code } : {}) });
+  }
+}
+
+/* ─────────────────────── Agent 编排（W2） ───────────────────────
+ * 两条路由，同一套 plan + runPlan：
+ *   POST /api/agent/run     一次跑完，返回结构化结果（给脚本 / 自检用）
+ *   POST /api/agent/stream  SSE 逐事件推送（给界面用），断线按 Last-Event-ID 续传
+ *
+ * 🔴 规划失败**不是** 500。规划失败是业务结果（需求没听懂 / 模型给了幻觉工具），
+ *    按统一信封返回 ok:false，HTTP 仍 200 —— 否则前端只能拿到一句 "Internal Server Error"，
+ *    用户完全不知道是网络问题还是自己话没说明白。
+ */
+
+const agentRuns = createRunLog({ maxRuns: 8, maxEvents: 400 });
+// 记忆落在 data/agent/。🔴 只读演示版给 null：陌生人的一次点击不该写进站长的运行史。
+//    路径由 DATA 决定，所以自检用 LISTING_DATA 重定向时不会碰真实数据。
+const agentMemory = RO_PUBLIC ? null : createMemory({ dir: path.join(DATA, "agent") });
+
+/**
+ * 模型调用器：配了 CHAT_* 就真调，没配就返回 undefined（planner 会自动走规则计划）。
+ *
+ * 🔴 返回值契约（**扩展而非破坏**）：返回 `{ text, usage, model }`。
+ *    planner 侧用宽松解包（`typeof r === "string" ? r : r.text`），
+ *    所以 11 处测试替身（继续返回裸字符串）**一处都不用改**。
+ *    直接把返回类型从 string 改成对象是破坏性变更 —— 那 11 处替身会一起炸，
+ *    而它们本来是对的（它们只关心"给我一段文本"）。
+ */
+function makeAgentCallModel(signal) {
+  const cfg = llmCfg();
+  if (!cfg.baseUrl || !cfg.apiKey || !cfg.model) return undefined;
+  return async (system, user) => {
+    // 🔴 用 fetchUpstream：连不上上游也是「上游挂了」，文案要说清楚是网络层失败。
+    //    但**这个错不会冒泡成 HTTP 状态码** —— planner 会接住它、退回规则计划，
+    //    对外仍是 200 + plan_source=rules（规划失败是业务结果，不是服务故障）。
+    const resp = await fetchUpstream(`${cfg.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: cfg.model,
+        // 🔴 规划必须温度 0：同一个需求两次跑出不同计划，评测就没法比，
+        //    用户也会觉得"这个工具今天心情不好"。
+        temperature: 0,
+        messages: [{ role: "system", content: system }, { role: "user", content: user }],
+      }),
+    }, 60000, signal);
+    const j = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw upstreamError(`规划模型 HTTP ${resp.status}：${JSON.stringify(j).slice(0, 200)}`);
+    // 🔴 usage 原样透传（上游没返就是 null）。**不许估算** ——
+    //    按字符数折算 token 看着像那么回事，但那是**编出来的数**，
+    //    落进 llm_calls 之后就成了"账目"，比没有账目更坏。
+    return {
+      text: j?.choices?.[0]?.message?.content || "",
+      usage: j?.usage || null,
+      model: cfg.model,
+    };
+  };
+}
+
+async function handleAgentRun(req, res) {
+  try {
+    const body = await readJSON(req, { requireJson: true });
+    const goal = String(body.goal || "").trim();
+    if (!goal) return json(res, 400, { ok: false, error: "'goal' 必填" });
+    const ctx = body.ctx && typeof body.ctx === "object" ? body.ctx : {};
+    const sessionId = typeof body.sessionId === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(body.sessionId) ? body.sessionId : "";
+    const runId = typeof body.runId === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(body.runId) ? body.runId : crypto.randomUUID();
+
+    const r = await runAgent({
+      goal, ctx, answers: body.answers && typeof body.answers === "object" ? body.answers : null,
+      expect: body.expect && typeof body.expect === "object" ? body.expect : null,
+      sessionId, runId, registry, confirm: body.confirm === true,
+      callModel: makeAgentCallModel(abortOnDisconnect(res).signal),
+      memory: agentMemory,
+    });
+    json(res, 200, { ...r, run_id: runId });
+  } catch (e) {
+    json(res, e.status || 500, { ok: false, error: e.message });
+  }
+}
+
+/** 最近的运行记录（给 trace 面板用）。只读：演示版也放行，否则访客连"这里发生过什么"都看不到。 */
+function handleAgentHistory(req, res, url) {
+  const limit = Math.min(20, Math.max(1, Number(url.searchParams.get("limit")) || 8));
+  if (!agentMemory) return json(res, 200, { ok: true, readonly: true, runs: [], note: "只读演示版不记录运行历史" });
+  json(res, 200, { ok: true, runs: agentMemory.listRuns(limit) });
+}
+
+async function handleAgentStream(req, res) {
+  let body;
+  try { body = await readJSON(req, { requireJson: true }); } catch (e) { return json(res, e.status || 400, { error: e.message }); }
+  const goal = String(body.goal || "").trim();
+  if (!goal) return json(res, 400, { error: "'goal' 必填" });
+  const ctx = body.ctx && typeof body.ctx === "object" ? body.ctx : {};
+  const sessionId = typeof body.sessionId === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(body.sessionId) ? body.sessionId : "";
+  const runId = typeof body.runId === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(body.runId)
+    ? body.runId : crypto.randomUUID();
+
+  sseHead(res);
+  // 断线续传：浏览器重连会带 Last-Event-ID；也接受 ?last_event_id= 便于手工测。
+  const lastId = Number(req.headers["last-event-id"] || new URL(req.url, "http://x").searchParams.get("last_event_id") || 0);
+  const back = lastId > 0 ? agentRuns.since(runId, lastId) : null;
+  const send = (ev) => {
+    const item = agentRuns.append(runId, ev);
+    try { res.write(`id: ${item.seq}\ndata: ${JSON.stringify(item)}\n\n`); } catch { /* 已断开 */ }
+  };
+
+  if (lastId > 0 && back) {
+    // 只补发没收到的那几条；已经跑完的直接收尾，不重跑（重跑 = 重复出网 + 重复花额度）。
+    for (const e of back.events) { try { res.write(`id: ${e.seq}\ndata: ${JSON.stringify(e)}\n\n`); } catch { /* closed */ } }
+    if (back.done) { try { res.end(); } catch { /* closed */ } return; }
+  }
+
+  const beat = setInterval(() => { try { res.write(ev({ type: "ping", ts: Date.now() })); } catch { /* closed */ } }, 5000);
+  const ac = abortOnDisconnect(res);
+  // loop 自己会发 plan_failed；这里只做兜底。不记这个标记的话，同一条失败会推两遍，
+  // 界面上看起来像"试了两次都失败"，而实际上只跑了一次。
+  let sawPlanFailed = false;
+  try {
+    send({ type: "run_start", run_id: runId, goal, prompt_version: PROMPT_VERSION });
+    const r = await runAgent({
+      goal, ctx, answers: body.answers && typeof body.answers === "object" ? body.answers : null,
+      expect: body.expect && typeof body.expect === "object" ? body.expect : null,
+      sessionId, runId, registry, confirm: body.confirm === true,
+      callModel: makeAgentCallModel(ac.signal),
+      memory: agentMemory,
+      onEvent: (e) => { if (e && e.type === "plan_failed") sawPlanFailed = true; send(e); },
+    });
+    // run_done 由 loop 发；这里只补最终结论（避免两套"完成"事件互相矛盾）
+    if (!sawPlanFailed && r.stage === "plan" && !r.ok) {
+      send({ type: "plan_failed", problems: [r.error?.message || "计划失败"] });
+    }
+    agentRuns.close(runId);
+  } catch (e) {
+    send({ type: "error", message: e.message });
+    agentRuns.close(runId);
+  } finally {
+    clearInterval(beat);
+    try { res.end(); } catch { /* closed */ }
   }
 }
 
@@ -2809,6 +3313,13 @@ async function handleChat(req, res) {
     const wantGenerate = isGenerateIntent(message);
     const wantPack = isPackIntent(message);
 
+    // 🔴 上游到底收不收参考图：由 IMG_IMG2IMG_FIELD 决定（默认空 = 不收）。
+    //    2026-12-07 实测 + 官方文档核实：智谱 /images/generations 只收文本，
+    //    我们原来发的 image_urls 被**静默忽略** —— 界面上写着图生图，模型其实没见过那张图。
+    //    所以"带参考图"必须同时满足两件事：用户传了 + 上游收。
+    //    这个判定要在识图**之前**算出来：识图失败的提示语要说清"参考图会不会被送上去"。
+    const supportsRef = Boolean(imgCfg().referenceField);
+
     // 参考图 → 先识图
     let vision = null;
     let visionError = "";
@@ -2820,7 +3331,7 @@ async function handleChat(req, res) {
         const cfg = imgCfg();
         const ext = path.extname(p).slice(1).toLowerCase();
         const mime = ext === "jpg" ? "image/jpeg" : `image/${ext}`;
-        const resp = await fetchWithTimeout(`${cfg.baseUrl}/chat/completions`, {
+        const resp = await fetchUpstream(`${cfg.baseUrl}/chat/completions`, {
           method: "POST",
           headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -2846,12 +3357,18 @@ async function handleChat(req, res) {
       } catch (e) {
         vision = null;
         visionError = e.message;
-        // 降级可以，**静默**降级不行 —— 让用户明确知道"这次没参考你的图"。
+        // 降级可以，**静默**降级不行 —— 让用户明确知道"这次识图没成"。
+        // 🔴 文案必须与**实际行为**一致（2026-12-07 真实图生图实测撞见）：
+        //    修掉 FM-09 之后，识图失败**不再**等于"参考图被丢掉" ——
+        //    参考图仍随请求提交，只是场景描述只能靠用户的文字。
+        //    旧文案说"已降级为纯文本生图 / 参考图没有被参考"，是在反向说假话。
         send({
           type: "tool_result",
           name: "vision_analyze",
           level: "warn",
-          content: `⚠️ 识图失败：${e.message}\n→ 本次已降级为「纯文本生图」：**参考图里产品的真实外观没有被参考**，生成结果可能与你的产品不一致。请在预览里核对主图细节（logo、颜色、结构），必要时重试识图，或先手动把产品特征写进指令里。`,
+          content: supportsRef
+            ? `⚠️ 识图失败：${e.message}\n→ 参考图**仍会**随请求提交，但**场景描述只能按你的文字来**（没读到图里的材质/结构/光线）。请在预览里核对主图细节（logo、颜色、结构）；该图型若不支持改原图，会自动改走文生图并另行提示。`
+            : `⚠️ 识图失败：${e.message}\n→ 而且**当前生图上游不接受参考图**（只收文本），所以这张图从头到尾都没参与生成。识图本来只能帮你补场景描述，现在连这一步也没成 —— 结果完全按你的文字生成。请在预览里逐项核对产品细节。`,
         });
       }
     }
@@ -2859,8 +3376,23 @@ async function handleChat(req, res) {
     // 🔴 确定性编排只有一处实现：直接复用浏览器端同一个 runLocalTurn。
     //    这里曾经自己重写了一遍主体抽取 + 简报拼装，结果离线路径修好了、服务端还是旧的
     //    （症状：产品位写着"给这款宠物自动喂食器一整套和，走痛点驱动"）。不要再复制第二份。
+    if (imageKey && !supportsRef) {
+      send({
+        type: "degraded",
+        content: "当前生图上游不接受参考图（智谱 /images/generations 只收文本，官方文档「输入模态：文本」）。已用识图结果改写文字 Prompt，但**生成结果不会保持你原产品的外观**。要真正图生图，请在 .env.local 里把 IMG_IMG2IMG_FIELD 配成你上游支持的字段名（如 image_url / image_urls），或换一个支持参考图的服务商。",
+        reason: "上游不支持图片输入",
+      });
+    }
+
     const turn = runLocalTurn({
       message,
+      // 🔴 参考图必须交给编排层，否则它按"文生图"拼简报与 Prompt，
+      //    而服务端又自己拼一份图生图 Prompt 去出图 —— 两段 Prompt 不是同一个东西。
+      //    2026-12-07 真实图生图实测：界面显示的 Final Prompt 里没有参考图约束，
+      //    实际发出去的却有。用户复制界面上的 Prompt 去别处用，得到的不是同一张图。
+      attachment: imageKey && supportsRef ? { key: imageKey } : null,
+      vision,
+      referenceAttached: supportsRef,
       pack: wantPack,
       explicitTemplateId,
       onEvent: send,
@@ -2870,31 +3402,45 @@ async function handleChat(req, res) {
     // 🔴 这里**只发计划、不自动开跑** —— 一次 14 张是真金白银，必须由用户点确认。
     const pp = packPayload(pack);
     if (pp && pp.total > 1) send({ type: "pack_ready", pack: pp });
-    // 有参考图 → 走图生图（保留产品身份，只换场景），场景描述用识图结果；
-    // 没有参考图 → 用同一套编排算出来的 Prompt（整包取第 1 张）。
-    const finalPrompt = imageKey && vision?.raw
-      ? composeImg2ImgPrompt({
-          target: message,
-          scene: String(vision.raw).slice(0, 600),
-          styleLock: turn.styleLock,
-          templateId: "lifestyle-scene",
-          figure: "scene",
-        }).prompt
-      : (pack ? pack.items[0].prompt : turn.single.prompt);
+    // 🔴 路由与 Prompt 一律取编排层的结论 —— **服务端不再自己拼一份**。
+    //    FM-09 修的是"识图失败就把参考图架空"；这一处修的是它的孪生问题：
+    //    runLocalTurn 已经按 attachment 走对了图生图分支，服务端却又用
+    //    composeImg2ImgAttempt 拼了第二份 Prompt 去出图，于是
+    //    **界面显示的 Prompt（文生图）与实际发出去的 Prompt（图生图）不是同一段**。
+    //    2026-12-07 真实图生图实测撞见：ai_response 里那段 Final Prompt 没有
+    //    "Reference image is mandatory"，而实际请求里有 —— 用户复制界面上的 Prompt
+    //    去别处用，得到的不是同一张图。
+    const imageRoute = turn.route;
+    const img2imgRejected = Boolean(turn.img2imgRejected);
+    const finalPrompt = pack ? pack.items[0].prompt : turn.single.prompt;
+    // 被拒时实际执行的是文生图：mode 必须说真话（否则日志里全是"img2img"，排查时对不上）
+    const actualMode = imageRoute === "img2img" && !img2imgRejected ? "img2img" : "txt2img";
 
     // 出图
     if (wantGenerate && !isNegative(message)) {
       const cfg = imgCfg();
       if (RO_PUBLIC) {
-        // 线上演示版不代客出图：Prompt 已经在上面，额度是站长的。说清楚原因，别只说"失败"。
-        send({ type: "error_message", content: "线上演示版不调用生图接口（避免消耗站长额度），文字与 Prompt 全部正常生成 —— 可以直接把上面那段 Prompt 复制到任意生图工具使用。clone 到本地并填入自己的 key 即可端到端出图。" });
+        // 🔴 A-2：这两处是「**流程跑完了，这一环没跑成**」，不是整轮失败。
+        //    Prompt 已经产出并发出去了，只是没出图 —— 用 error_message（红条）会让用户
+        //    以为整轮失败，连已经拿到的 Prompt 一起丢掉。所以走 degraded（中性气泡）。
+        //    error_message 留给真正的错误（上游 502、参数错、鉴权失败）。
+        send({
+          type: "degraded",
+          content: "线上演示版不调用生图接口（避免消耗站长额度），文字与 Prompt 全部正常生成 —— 可以直接把上面那段 Prompt 复制到任意生图工具使用。clone 到本地并填入自己的 key 即可端到端出图。",
+          reason: "线上只读演示版不代客出图",
+        });
       } else if (!cfg.baseUrl || !cfg.apiKey) {
-        send({ type: "error_message", content: "检测到出图意图，但还没配置图片 API。去「设置」里填 IMG_BASE_URL / IMG_MODEL / IMG_API_KEY，或写进项目根目录的 .env.local（.env 也认，.env.local 优先）后重启服务。" });
+        send({
+          type: "degraded",
+          content: "检测到出图意图，但还没配置图片 API。去「设置」里填 IMG_BASE_URL / IMG_MODEL / IMG_API_KEY，或写进项目根目录的 .env.local（.env 也认，.env.local 优先）后重启服务。",
+          reason: "未配置图片 API Key",
+        });
       } else {
-        send({ type: "tool_call", name: "generate_image", input: { mode: imageKey ? "img2img" : "txt2img" } });
+        send({ type: "tool_call", name: "generate_image", input: { mode: actualMode } });
         try {
           let imageDataUri;
-          if (imageKey) {
+          // 上游不收图片时连 base64 都不用读（大图 base64 会白占几十 MB 内存）
+          if (imageKey && supportsRef) {
             const p = keyToPath(imageKey);
             const ext = path.extname(p).slice(1).toLowerCase();
             const mime = ext === "jpg" ? "image/jpeg" : `image/${ext}`;
@@ -2902,12 +3448,32 @@ async function handleChat(req, res) {
           }
           const r = await callImageAPI({
             prompt: finalPrompt, size: turn.size || "1024x1024", imageDataUri,
+            referenceField: imgCfg().referenceField,
             onProgress: (msg) => send({ type: "tool_result", name: "generate_image", content: msg }),
             signal: ac.signal,
           });
           const { key, filename } = await downloadToGen(r.imageUrl, r.imageB64);
           const secs = ((Date.now() - t0) / 1000).toFixed(1);
-          send({ type: "file_output", filename, url: `/api/blob?key=${encodeURIComponent(key)}`, description: `${r.mode} · ${r.ratio || turn.size || ""} · ${secs}s${r.cost != null ? ` · $${Number(r.cost).toFixed(4)}` : ""}${visionError ? " · ⚠️ 未参考原图（识图失败）" : ""}` });
+          // 🆕 出图台账：出图**不产生 run**，所以单独记一本账（否则复盘时查不到这笔钱）。
+          //    失败也要记（下面的 catch 里记 ok:false）—— 失败那次同样烧了额度或时间。
+          agentMemory?.recordImageCall({
+            mode: r.mode === "img2img" || actualMode === "img2img" ? "img2img" : "txt2img",
+            cost: r.cost, elapsedMs: Date.now() - t0,
+            ratio: r.ratio || turn.size || "", size: r.sizeSent || "", ok: true,
+          });
+          send({ type: "file_output", filename, url: `/api/blob?key=${encodeURIComponent(key)}`, description: `${r.mode} · ${r.ratio || turn.size || ""} · ${secs}s${r.cost != null ? ` · $${Number(r.cost).toFixed(4)}` : ""}${visionError && actualMode === "img2img" ? " · ⚠️ 识图失败：场景描述按文字生成（参考图已提交）" : ""}` });
+          // 🔴 A-3：出图成功后补发 usage 事件 —— 服务端此前**从不**发 usage，
+          //    于是这一轮的耗时与成本在界面上是空白（用户只能靠猜）。
+          //    cost 口径三态：数字照实给；上游没返成本就给 **null**（不是 0 ——
+          //    写 0 等于对外宣称"这次没花钱"，与服务端实际计费对不上，界面在说假话）。
+          send({
+            type: "usage",
+            cost: typeof r.cost === "number" && Number.isFinite(r.cost) ? r.cost : null,
+            duration_ms: Date.now() - t0,
+            note: r.cost != null
+              ? `出图完成（${r.mode}）`
+              : `出图完成（${r.mode}）；上游未返回成本，按「成本未返回」记，不写 0`,
+          });
           // 🔴 画幅被吸附过就必须说：悄悄给一张比例不对的图，用户会拿去直接上架。
           if (r.sizeNote) send({ type: "tool_result", name: "generate_image", level: "warn", content: `⚠️ ${r.sizeNote}` });
           // 🔴 口径对齐（A1）：整套规划 N 条，本链路只执行第 1 条。
@@ -2919,6 +3485,12 @@ async function handleChat(req, res) {
             });
           }
         } catch (e) {
+          // 失败同样记账：这次没拿到图，但额度/时间已经花掉了。
+          // cost 记 null（不知道上游到底扣没扣），**不写 0**。
+          agentMemory?.recordImageCall({
+            mode: actualMode, cost: null, elapsedMs: Date.now() - t0,
+            ratio: turn.size || "", size: "", ok: false, error: e.message,
+          });
           send({ type: "error_message", content: `生图失败：${e.message}` });
         }
       }
@@ -3661,6 +4233,10 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/vision" && req.method === "POST") return await handleVision(req, res);
     if (p === "/api/llm" && req.method === "POST") return await handleLLM(req, res);
     if (p === "/api/chat" && req.method === "POST") return await handleChat(req, res);
+    // Agent：规划 + 执行（只读演示版已由 WRITE_ROUTES 关掉）
+    if (p === "/api/agent/run" && req.method === "POST") return await handleAgentRun(req, res);
+    if (p === "/api/agent/stream" && req.method === "POST") return await handleAgentStream(req, res);
+    if (p === "/api/agent/history" && req.method === "GET") return handleAgentHistory(req, res, url);
     if (p === "/api/keywords") return handleKeywords(req, res, url);
     if (p === "/api/keyword-roots" && req.method === "GET") return handleKeywordRootsGet(req, res);
     if (p === "/api/keyword-roots" && req.method === "POST") return await handleKeywordRootsPost(req, res);
@@ -3745,7 +4321,7 @@ await import("./server.mjs");
 
 > 全部配置项的样例，密钥一律留空
 >
-> 51 行｜2.8 KB｜sha256:de5d9e8a92
+> 72 行｜4.4 KB｜sha256:522d0b06bc
 
 ````text
 # ── 复制本文件为 .env.local 后填写（.env 也认，同名键 .env.local 优先）──────
@@ -3767,8 +4343,29 @@ IMG_RESOLUTION=2k
 # IMG_MODEL=gpt-image-1
 # IMG_API_KEY=sk-...
 
-# 图片识别模型（上传参考图做"图生图"时先分析参考图；留空默认 agnes-2.0-flash）
+# 图片识别模型（上传参考图时先分析参考图，用来写场景/主体描述；留空默认 agnes-2.0-flash）
 IMG_CHAT_MODEL=agnes-2.0-flash
+
+# ── 参考图（图生图）────────────────────────────────────────────────
+# 🔴 默认**留空 = 不发参考图**。这不是保守，是实测结论：
+#    智谱 /images/generations 的请求体只有 model / prompt / quality / size /
+#    watermark_enabled / user_id，**没有任何图片输入字段**（官方文档「输入模态：文本」）。
+#    我们原来发的 image_urls 会被上游静默忽略 —— 界面显示图生图成功，模型其实没见过那张图。
+#    留空时：服务端不发送图片、不在 Prompt 里写"参考图是唯一事实源"，
+#    并在聊天里明确告诉你"生成结果不会保持原产品外观"。
+# 换到确实支持参考图的上游时，填它要求的字段名：
+#    IMG_IMG2IMG_FIELD=image_url     # 单数字段（多数兼容实现）
+#    IMG_IMG2IMG_FIELD=image_urls    # 数组字段
+IMG_IMG2IMG_FIELD=
+
+# ── 成图后处理（P0：铺白 → 裁切 → 2000×2000 → 质检分流）────────────
+# POSTPROCESS=0 可整体关掉；关掉后所有图都进「待复核」，不会误标可直用。
+POSTPROCESS=1
+# 后处理脚本用哪个 Python（需 Pillow + numpy）。留空则用 PATH 上的 python / python3。
+POSTPROCESS_PYTHON=
+# 🔴 只有服务商侧已授权免水印时才置 1（智谱：个人中心 → 安全管理 → 去水印管理签免责声明）。
+#    置 1 后请求会带 watermark_enabled=false；默认 0，命中水印一律待复核。
+WATERMARK_HANDLED=0
 
 # ── 对话模型（可选，只有勾选「AI 润色主体描述」才用到）─────────────
 CHAT_BASE_URL=
@@ -3873,7 +4470,7 @@ jobs:
 
 > 前端外壳：视图路由、SSE 事件分发、消息渲染、各视图绑定、图片库与产物面板、Rufus / 竞品两张卡的渲染
 >
-> 4916 行｜248.1 KB｜sha256:73982d3141
+> 5363 行｜274.9 KB｜sha256:a24c021bb3
 
 ````javascript
 /**
@@ -3896,9 +4493,9 @@ import * as A from "./amazon.js";
 import * as STORE from "./store.js";
 import {
   getConfig, setConfig, DEFAULT_CONFIG, probeServer, clearProbeCache,
-  uploadImage, downloadText, downloadJSON, apiUrl,
+  uploadImage, downloadText, downloadJSON, apiUrl, postAgent, getAgentHistory,
 } from "./api.js";
-import { runTurn, runImg2ImgTurn, generateOne, isGenerateIntent, isNegative, runLocalTurn, packPayload } from "./orchestrator.js";
+import { runTurn, runImg2ImgTurn, generateOne, isGenerateIntent, isNegative, runLocalTurn, packPayload, formatUsageCost, hasUsageRow, normalizeDegraded } from "./orchestrator.js";
 // 2026-11 P2：A+ 骨架 / 批量质检 / 竞品 CSV 导入。
 // 三块都写成**纯函数模块**（不碰 document），理由和评分、评论分析一样：
 // 只有在 Node 里能 import 直接跑，自检才可能断言到细节，而不是"点一下没报错"。
@@ -4142,6 +4739,7 @@ function uiConfirm(o = {}) {
 
 async function boot() {
   bindNav();
+  bindListingModes();
   bindFieldTabs();
   bindMore();
   bindComposer();
@@ -4152,10 +4750,13 @@ async function boot() {
   bindCapture();
   bindLibrary();
   bindVault();
+  bindAssets();
   bindWords();
   bindSettings();
+  bindAgent();
   bindExternal();
   renderTemplateGrid();
+  renderBookmarklet();   // 素材抽屉在 Listing 页里，boot 时就把它填好（点开即用，不必等视图）
   renderListingLimits();
   pushWelcome();
   renderMessages();
@@ -4163,10 +4764,11 @@ async function boot() {
   renderStatus();
   renderRembgStatus();
   extRenderStatus();   // 只读与否要等 probe 回来才知道，所以这里再刷一次那张卡
+  agentReflectReadonly();
   // 按 URL 落到对应视图（分享链接 / F5 / 后退键都靠这一步）。
   // 没有 hash 或 hash 不认识时，带 fromHash 走一次 = 不写 URL，停在 HTML 里默认的那一页。
   const wantedView = location.hash.replace(/^#/, "");
-  if (VIEW_NAMES.has(wantedView)) goView(wantedView, { fromHash: true });
+  if (VIEW_NAMES.has(wantedView) || LEGACY_VIEWS[wantedView]) goView(wantedView, { fromHash: true });
   syncSettingsForm();
   reflectConfigIntoUI();
   // 🔴 必须放在最后：先把所有下拉的选项与初始值填完，再接管它们的"点开"行为，
@@ -4219,6 +4821,18 @@ function reflectConfigIntoUI() {
  */
 const VIEW_NAMES = new Set($$(".view").map((v) => v.dataset.view));
 
+/**
+ * 旧深链兼容：合并前的 4 个视图名，落到新视图 + 子状态。
+ * 🔴 不能直接删 —— 文档、书签、分享链接里都有 `#templates` 这类地址，
+ *    删掉就是"点开一片空白"，而截图里看不出来。
+ */
+const LEGACY_VIEWS = {
+  templates: { view: "chat", panel: "tpl" },
+  capture: { view: "listing", panel: "src" },
+  library: { view: "assets", tab: "images" },
+  vault: { view: "assets", tab: "records" },
+};
+
 /** 写 hash 会触发 hashchange；用它区分"是我自己写的"和"用户按了后退"。 */
 let hashSelfWrite = false;
 
@@ -4230,9 +4844,12 @@ function bindNav() {
   //    视图是纯内存状态时这三件事同时坏，而它们在截图里一点都看不出来。
   window.addEventListener("hashchange", () => {
     if (hashSelfWrite) { hashSelfWrite = false; return; }
-    const name = location.hash.replace(/^#/, "");
-    if (!VIEW_NAMES.has(name) || name === S.view) return;
-    goView(name, { fromHash: true });
+    const raw = location.hash.replace(/^#/, "");
+    const target = LEGACY_VIEWS[raw] ? LEGACY_VIEWS[raw].view : raw;
+    if (!VIEW_NAMES.has(target)) return;
+    // 同一个视图也要放行旧子页 hash：`#chat` → `#templates` 应当展开模板面板。
+    if (target === S.view && !LEGACY_VIEWS[raw]) return;
+    goView(raw, { fromHash: true });
   });
 }
 
@@ -4245,6 +4862,11 @@ function bindNav() {
  * @param {{fromHash?: boolean}} [opts] fromHash=true 表示"这次是 hash 变过来的"，不要再写回 hash
  */
 function goView(name, opts = {}) {
+  const legacy = LEGACY_VIEWS[name];
+  if (legacy) {
+    name = legacy.view;
+    opts = { ...opts, panel: legacy.panel || opts.panel, tab: legacy.tab || opts.tab };
+  }
   if (!name || !VIEW_NAMES.has(name)) return;
   S.view = name;
   $$("#nav button").forEach((x) => x.classList.toggle("on", x.dataset.view === name));
@@ -4253,11 +4875,45 @@ function goView(name, opts = {}) {
     hashSelfWrite = true;
     location.hash = name;     // 推一条历史，后退键才能在视图之间走
   }
-  if (name === "templates") renderTemplateGrid();
-  if (name === "capture") renderBookmarklet();
-  if (name === "library") renderLibrary();
-  if (name === "vault") renderVault();
+  // 子状态：模板面板 / 素材抽屉 / 产出 tab。视图内的"子页面"不再是独立窗口，
+  // 但旧链接与文档里的地址仍然要能落到正确位置。
+  if (name === "chat" && opts.panel === "tpl") openTplSide(true);
+  if (name === "listing") {
+    renderBookmarklet();
+    // 模式是视图内子状态：深链/跨页跳转带上 panel 就切模式，普通点导航回到起点（素材）。
+    if (LISTING_MODES.includes(opts.panel)) setListingMode(opts.panel);
+    else if (!opts.fromHash || !$(".pane-wide[data-workmode]")?.dataset.workmode) setListingMode("src");
+    if (opts.panel === "src") openSrcDrawer(true);
+  }
+  if (name === "assets") setAssetsTab(opts.tab || "images");
   if (name === "words") loadWords();
+}
+
+/* ── Listing 工作模式：素材 → 文案 → 进阶（视图内子状态，不写 hash） ──
+ * 三条路径互斥显示。模式名清单只在这里定义一次，DOM / CSS / goView 都按它对齐；
+ * 别再在别处抄一份，否则「tab 点了没反应」「深链落到旧模式」会同时出现。 */
+const LISTING_MODES = ["src", "edit", "tools"];
+
+function setListingMode(mode) {
+  const pane = $(".pane-wide[data-workmode]");
+  const bar = $("#listingModes");
+  if (!pane || !bar) return;
+  const want = LISTING_MODES.includes(mode) ? mode : "src";
+  pane.dataset.workmode = want;
+  $$("button[data-mode]", bar).forEach((b) => {
+    const on = b.dataset.mode === want;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", String(on));
+  });
+}
+
+function bindListingModes() {
+  const bar = $("#listingModes");
+  if (!bar) return;
+  $$("button[data-mode]", bar).forEach((b) =>
+    b.addEventListener("click", () => setListingMode(b.dataset.mode))
+  );
+  setListingMode("src"); // 初始化 aria-selected，和 HTML 里 data-workmode="src" 对齐
 }
 
 /**
@@ -4322,6 +4978,11 @@ function msg(partial) {
 
 function dispatch(ev) {
   switch (ev.type) {
+    // 🔴 C2 的正反例（❌ / ✅）**不在前端另做一套渲染**。
+    //    唯一权威来源是 orchestrator.runImg2ImgTurn() 拼出的那段 markdown
+    //    （"### 参考图怎么用（两种走偏）"，文案沉在 prompt-engine 的 IMG2IMG_USAGE_CONTRAST），
+    //    它随 ai_response 事件原样送上来，这里只负责 markdown 渲染。
+    //    前端另写一份就会和后端文案分叉 —— 同一件事两份真相，比少写一段更糟。
     case "ai_response": {
       const last = S.messages[S.messages.length - 1];
       if (last && last.role === "assistant" && !last.toolName && !(last.images || []).length) {
@@ -4352,6 +5013,7 @@ function dispatch(ev) {
       msg({
         role: "assistant", content: "",
         images: [{ url: ev.url, filename: ev.filename, description: ev.description }],
+        ...(ev.ready === false ? { toolDetail: (ev.reviewReasons || []).join("；") } : {}),
       });
       break;
     case "pack_ready": {
@@ -4368,11 +5030,32 @@ function dispatch(ev) {
     case "error_message":
       msg({ role: "error", content: ev.content || "未知错误" });
       break;
+    // 🔴 "降级"事件：流程**跑完了**，只是其中一环没跑成。
+    //    例如：Prompt 已经产出并发出去了，只是没配图片 API Key 所以没出图。
+    //    这类情况**不是错误** —— 用 error_message（红条）会让用户以为整轮失败了，
+    //    从而丢掉已经拿到的 Prompt。所以单独走一个中性样式的气泡。
+    //    字段契约：{ type: "degraded", content, reason? }
+    //    归一化在 orchestrator.normalizeDegraded（产出/消费共用一份口径），
+    //    前端不再自己写一遍"content 为空时显示什么"。
+    case "degraded": {
+      const d = normalizeDegraded(ev);
+      msg({ role: "degraded", content: d.content, reason: d.reason });
+      break;
+    }
     default:
+      // ⚠️ 未知事件类型静默忽略 —— 服务端先发新版（多发 degraded 等新事件）、
+      //    前端后升级时不会因为"不认识这个事件"而整个聊天区崩掉。
       break;
   }
   renderMessages();
 }
+
+// 🔴 自检钩子：把事件分发口挂到 window 上，供 tools/browser-selftest.mjs 驱动。
+//    为什么需要它：成本三态与降级气泡是**渲染层**的事实，
+//    只看源码（grep）证明不了"页面上真的长这样" —— 必须把一条 usage / degraded
+//    事件真送进 dispatch，看 DOM 里出来的是什么。
+//    它只是一个函数引用，没有任何副作用；生产环境无害。
+window.__wbDispatch = dispatch;
 
 /* ─────────────────────── 聊天渲染 ─────────────────────── */
 
@@ -4444,6 +5127,27 @@ function renderOne(m) {
     return d;
   }
 
+  // 🔴 降级提示：流程跑完了，但有一环没跑成（例如没配 Key → Prompt 出了、图没出）。
+  //    样式用中性色（slate），**不用 .bubble-err** —— 红色会让用户以为整轮失败，
+  //    从而把已经拿到的 Prompt 也一起丢掉。
+  if (m.role === "degraded") {
+    const d = document.createElement("div");
+    d.className = "row s";
+    const b = document.createElement("div");
+    b.className = "bubble-degraded";
+    b.textContent = m.content;
+    if (m.reason) {
+      const r = document.createElement("div");
+      r.style.marginTop = "4px";
+      r.style.opacity = "0.75";
+      r.style.fontSize = "11.5px";
+      r.textContent = `原因：${m.reason}`;
+      b.appendChild(r);
+    }
+    d.appendChild(b);
+    return d;
+  }
+
   if (m.role === "pack") return renderPackCard(m);
 
   // assistant：可能同时有文字 + 图片 + usage
@@ -4472,12 +5176,20 @@ function renderOne(m) {
       </div>`;
     wrap.appendChild(c);
   }
-  if (m.usage) {
+  // 🔴 成本三态：数字 / null / undefined。
+  //    之前写的是 `?? 0` —— 把"上游没返回成本"渲染成 $0.0000，
+  //    跟"真花了 0 块"**不可区分**：用户以为没花钱，实际服务端可能已经扣了钱。
+  //    所以：数字 → 照实显示；null（明确未知）→ "成本未返回"；
+  //    undefined（压根没有 usage 信息）→ 整行不显示（没有耗时也没有成本，显示一行空信息没意义）。
+  //    口径在 orchestrator.formatUsageCost / hasUsageRow（两端共用一份），前端不再自己判断。
+  const usage = m.usage;
+  if (hasUsageRow(usage)) {
     const u = document.createElement("div");
     u.style.fontSize = "11px";
     u.style.color = "var(--slate-400)";
     u.style.fontFamily = "var(--mono)";
-    u.textContent = `cost=$${(m.usage.cost ?? 0).toFixed(4)} · ${((m.usage.duration_ms ?? 0) / 1000).toFixed(1)}s${m.usage.note ? " · " + m.usage.note : ""}`;
+    const costText = formatUsageCost(usage.cost);
+    u.textContent = `cost=${costText} · ${((usage.duration_ms ?? 0) / 1000).toFixed(1)}s${usage.note ? " · " + usage.note : ""}`;
     wrap.appendChild(u);
   }
   d.appendChild(wrap);
@@ -4737,7 +5449,21 @@ async function send(pack) {
   toggleThinkingUI();
 }
 
-/* ─────────────────────── 模板库 ─────────────────────── */
+/* ─────────────────────── 模板面板（创作台右侧，不再是独立页）─────────────────────── */
+
+/**
+ * 面板开关。默认：宽屏展开、窄屏收起（窄屏展开时是浮层，不挤压对话区）。
+ * @param {boolean} [open] 不传 = 切换
+ */
+function openTplSide(open) {
+  const side = $("#tplSide");
+  if (!side) return;
+  const want = open === undefined ? side.hidden : Boolean(open);
+  side.hidden = !want;
+  const btn = $("#tplSideBtn");
+  if (btn) btn.setAttribute("aria-expanded", String(want));
+  if (want) renderTemplateGrid();
+}
 
 function bindTemplates() {
   $("#tplSearch").addEventListener("input", renderTemplateGrid);
@@ -4752,7 +5478,7 @@ function bindTemplates() {
     const ta = $("#input");
     if (!ta.value.trim() && subject && !subject.includes("{PRODUCT}")) ta.value = `给「${subject}」做一张图`;
     S.input = ta.value;
-    $$("#nav button").find?.((b) => b.dataset.view === "chat")?.click();
+    // 模板面板就在同一页：不再跳到"模板页"，直接把焦点还给输入框。
     ta.focus();
   });
   $("#tplAuto").addEventListener("click", () => {
@@ -4780,6 +5506,13 @@ function bindTemplates() {
     catch { $("#tplCopy").textContent = "复制失败，请手动选中"; }
     setTimeout(() => ($("#tplCopy").textContent = "复制 Prompt"), 1500);
   });
+
+  // 面板开关。窄屏默认收起：320px 在 1024 宽里会挤压对话区，改成按需浮层。
+  const sideBtn = $("#tplSideBtn");
+  if (sideBtn) sideBtn.addEventListener("click", () => openTplSide());
+  const sideClose = $("#tplSideClose");
+  if (sideClose) sideClose.addEventListener("click", () => openTplSide(false));
+  if (window.matchMedia && window.matchMedia("(max-width: 1100px)").matches) openTplSide(false);
 }
 
 const MATCH_SOURCE_LABEL = {
@@ -4861,10 +5594,29 @@ function renderTemplateGrid() {
   renderTemplateDetail();
 }
 
+/**
+ * 「支持参考图」的**三段口径**：模板适不适合 × 上游收不收 × 为什么。
+ * 🔴 只看模板表会说谎：智谱 /images/generations 只收文本（2026-12-07 官方文档核实），
+ *    模板再适合也送不进去。两件事都对，才配说"是"。
+ */
+function refCell(fit) {
+  const upstream = S.probe?.capabilities?.imageToImage;
+  if (!upstream) {
+    return `否<div class="hint">当前生图上游不接受图片输入（只收文本），所以任何模板都用不上参考图。` +
+      `换支持参考图的服务商并在 <code>.env.local</code> 配 <code>IMG_IMG2IMG_FIELD</code> 后可用。` +
+      `模板本身：${escapeHtml(fit.reason)}</div>`;
+  }
+  return `${fit.supported ? "是" : "否"}<div class="hint">${escapeHtml(fit.reason)}</div>`;
+}
+
 function renderTemplateDetail() {
   const t = P.TEMPLATES[S.selectedTemplate];
   if (!t) return;
   const fields = Object.entries(t.prompt_template || {});
+  // 🔴 「支持参考图」读 IMG2IMG_FIT，不再读 templates.js 的 supports_image_reference。
+  //    后者 25 个模板恒为 true —— 界面一直在说假话：用户选「信息图」它也说支持，
+  //    实际上信息图的 callout 指向具体部件，改场景就会指错位置（做不出来）。
+  const fit = P.img2imgFit(t.id);
   $("#tplDetail").innerHTML = `
     <h3>${t.order} · ${escapeHtml(t.name)} <span class="chip p">${escapeHtml(t.id)}</span></h3>
     <p class="hint">${escapeHtml((t.keywords || []).join("、"))}</p>
@@ -4875,7 +5627,7 @@ function renderTemplateDetail() {
       <tr><th>category_tips</th><td>${Object.entries(t.category_tips || {}).map(([k, v]) => `<div><code>${escapeHtml(k)}</code>: ${escapeHtml(String(v))}</div>`).join("") || "—"}</td></tr>
       <tr><th>示例</th><td>${(t.examples || []).map((e) => `<div style="font-family:var(--mono);font-size:11.5px;margin-bottom:4px">${escapeHtml(e)}</div>`).join("") || "—"}</td></tr>
       <tr><th>anti_ai_tips</th><td>${t.anti_ai_tips ? escapeHtml(t.anti_ai_tips) : "—"}</td></tr>
-      <tr><th>支持参考图</th><td>${t.supports_image_reference ? "是" : "否"}</td></tr>
+      <tr><th>支持参考图</th><td>${refCell(fit)}</td></tr>
     </table>`;
 }
 
@@ -5236,7 +5988,10 @@ function bindListing() {
   if ($("#batchMax")) $("#batchMax").textContent = String(BATCH_MAX);
   // 「生成并质检」：草稿真的写进输入框之后才跑质检 —— 否则检的是生成前的内容。
   // 有冲突时先弹三选一，选了哪个再跑；点「取消」则不跑（用户可以自己按「跑质检」）。
-  $("#btnLintDraft").addEventListener("click", () => generateDraft({ after: runLint }));
+  $("#btnLintDraft").addEventListener("click", () => {
+    setListingMode("edit");  // 主按钮在页头，点完必须让人看见生成的草稿和体检结果
+    generateDraft({ after: runLint });
+  });
   $("#btnExportListing").addEventListener("click", () => {
     S.listing = currentListing();
     const f = L.exportListingFields(S.listing, lintCtx());
@@ -7140,6 +7895,34 @@ async function rembgLibraryFile(name, btn) {
   }
 }
 
+/* ─────────────────────── 我的产出：图片 / 记录两个 tab ───────────────────────
+ * 两套存储（本机 data/gen 与浏览器 IndexedDB）对用户是同一件事：我做过的东西。
+ * tab 只切换视图，**不复制**任何渲染逻辑 —— 两边仍走原来的 renderLibrary / renderVault。
+ */
+function setAssetsTab(tab) {
+  const t = tab === "records" ? "records" : "images";
+  $$("#assetsTabs button").forEach((b) => b.classList.toggle("on", b.dataset.atab === t));
+  $$(".apane").forEach((p) => { p.hidden = p.dataset.apane !== t; });
+  if (t === "records") renderVault();
+  else renderLibrary();
+}
+
+function bindAssets() {
+  $$("#assetsTabs button").forEach((b) => {
+    b.addEventListener("click", () => setAssetsTab(b.dataset.atab));
+  });
+}
+
+/* ─────────────────────── 素材抽屉（Listing 页顶部，不再是独立页）─────────────────────── */
+
+function openSrcDrawer(open) {
+  const d = $("#srcDrawer");
+  if (!d) return;
+  const want = open === undefined ? !d.open : Boolean(open);
+  d.open = want;
+  if (want) d.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 function bindLibrary() {
   $("#btnLibRefresh").addEventListener("click", () => renderLibrary());
   // 搜索是**纯前端过滤**：lastLibrary 已经在内存里，不需要为一个输入框再打一次接口。
@@ -7245,6 +8028,7 @@ function renderLibGrid() {
     <div class="lib-card">
       <a href="${escapeHtml(f.url)}" target="_blank" rel="noopener"><img src="${escapeHtml(f.url)}" alt="${escapeHtml(f.name)}" loading="lazy"></a>
       <div class="m">
+        ${f.name.startsWith("ready-") ? '<span class="lib-status ok">可直用</span>' : f.name.startsWith("review-") ? '<span class="lib-status warn">待复核</span>' : ""}
         <code>${escapeHtml(f.name)}</code>
         <span>${escapeHtml(f.sizeText)} · ${escapeHtml(fmtStamp(f.mtime))}</span>
       </div>
@@ -7417,8 +8201,8 @@ async function renderVault() {
       const p = rec.payload;
       if (p && p.kind === "search") { S.search = p; S.product = null; renderSearch(p); }
       else { S.product = p; S.search = null; renderProduct(p); }
-      // 载入后自动跳回采集页，否则用户按了按钮却看不到任何变化
-      $$("#nav button").find((x) => x.dataset.view === "capture").click();
+      // 载入后回到 Listing 页并展开素材抽屉，否则用户按了按钮却看不到任何变化
+      goView("listing", { panel: "src" });
       $("#captureOut").scrollIntoView({ behavior: "smooth", block: "start" });
     };
   });
@@ -7621,7 +8405,10 @@ function bindWords() {
       box.value = rows.map((k) => k.term).join(", ");
       // 程序里写 .value 不会触发 input，字数 chip 与超限红点会停在旧值上。
       box.dispatchEvent(new Event("input", { bubbles: true }));
-      goView("listing");
+      goView("listing", { panel: "edit" });  // 「送进文案页」必须落到文案模式，不是素材页
+      // 词库是独立页，跨页之后要把落点指出来 —— 否则用户只看到"跳了一下"。
+      box.scrollIntoView({ behavior: "smooth", block: "center" });
+      box.focus({ preventScroll: true });
     });
 
   /* 折叠扩展区（6 组）：按钮逐个显式绑定；两个要独立取数的区只在展开时请求。
@@ -8653,6 +9440,263 @@ function renderRembgStatus() {
     : "未启用（REMBG_URL 未配置）。这不影响其它任何功能 —— 少的就是「一键去背景」这一步。";
 }
 
+/* ─────────────────────── Agent 轨迹（设置页）───────────────────────
+ * 这块的唯一目的：让"它拆了哪几步、哪步失败了、为什么"能被看见。
+ * 没有它，Agent 失败时用户只会看到一句"失败了"，然后开始怀疑整个工具。
+ *
+ * 两条实现约束：
+ *   1. **不用 innerHTML 拼模型/用户文本** —— 一律 createElement + textContent。
+ *      轨迹里会出现用户输入的标题、工具的报错原文，拼字符串就是给自己开 XSS 口子。
+ *   2. **步骤行按 step_id 复用**，不是每次事件重画整块 —— 重画会让用户正在读的那行闪掉。
+ */
+let agentAbort = null;
+let agentRows = new Map();
+let agentSession = "";
+
+function agentStepRow(id) {
+  const el = document.createElement("div");
+  el.className = "agentstep";
+  const st = document.createElement("span"); st.className = "st"; st.textContent = "待执行";
+  const nm = document.createElement("span"); nm.className = "nm";
+  const ms = document.createElement("span"); ms.className = "ms";
+  el.append(st, nm, ms);
+  agentRows.set(id, { el, st, nm, ms });
+  return el;
+}
+
+function agentSetStatus(text, cls = "") {
+  const el = $("#agentStatus");
+  if (!el) return;
+  el.textContent = text;
+  el.className = "hint" + (cls ? " " + cls : "");
+}
+
+function agentCtx() {
+  // 把「文案与质检」页当前填的东西带上；空字段不传，交给工具自己判"数据不足"。
+  const l = currentListing();
+  const c = lintCtx();
+  const listing = {};
+  for (const [k, v] of Object.entries({ ...l, ...c })) {
+    if (v === undefined || v === null || v === "") continue;
+    if (Array.isArray(v) && !v.length) continue;
+    listing[k] = v;
+  }
+  return { listing };
+}
+
+function bindAgent() {
+  const runBtn = $("#btnAgentRun");
+  const stopBtn = $("#btnAgentStop");
+  const steps = $("#agentSteps");
+  const goalEl = $("#agentGoal");
+  if (!runBtn || !steps) return;
+
+  const setBusy = (busy) => {
+    // 只读演示版：服务端对 /api/agent/* 直接 403，按钮必须先说"不可用"，
+    // 否则用户点下去只等到一条失败提示 —— 前端和后端对"能不能做"要有同一个答案。
+    runBtn.disabled = busy || S.probe?.capabilities?.readonly === true;
+    stopBtn.disabled = !busy;
+    goalEl.disabled = busy || S.probe?.capabilities?.readonly === true;
+  };
+
+  const start = async (answers = null, opts = {}) => {
+    const goal = String(goalEl.value || "").trim();
+    if (!goal) { agentSetStatus("先写一句要做什么", "warn"); return; }
+    // 每次新任务换一个会话 id：回答过的内容要跟着这次任务走，不能串到上一次。
+    // 确认写操作是"同一次任务"，必须沿用原来的会话 id，否则记忆里会被记成两件事。
+    if (!answers && !opts.confirm) agentSession = "web-" + Math.random().toString(36).slice(2, 10);
+
+    if (!opts.confirm) { agentRows = new Map(); steps.textContent = ""; }
+    setBusy(true);
+    agentSetStatus(opts.confirm ? "已确认，执行中…" : "规划中…");
+    agentAbort = new AbortController();
+
+    try {
+      await postAgent({
+        goal, ctx: agentCtx(), answers, sessionId: agentSession,
+        confirm: opts.confirm === true,
+        signal: agentAbort.signal,
+        onEvent: (ev) => {
+          if (ev.type === "plan_ready") {
+            const list = (ev.plan && ev.plan.steps) || [];
+            for (const s of list) steps.appendChild(agentStepRow(s.id));
+            agentSetStatus(`已规划 ${list.length} 步（${ev.source === "model" ? "模型" : "规则"}）`);
+            return;
+          }
+          // 写操作预览：把"要动哪个工具、带什么参数"摊开给用户看，点过确认才执行。
+          if (ev.type === "awaiting_confirmation") {
+            const box = document.createElement("div");
+            box.className = "agentask";
+            const p = document.createElement("p");
+            p.textContent = `有 ${(ev.steps || []).length} 个写操作需要你确认：`;
+            box.appendChild(p);
+            for (const s of ev.steps || []) {
+              const line = document.createElement("div");
+              line.className = "agentstep warn";
+              const st = document.createElement("span"); st.className = "st"; st.textContent = "待确认";
+              const nm = document.createElement("span"); nm.className = "nm";
+              // 🔴 textContent：args 里是用户输入的标题/文案，拼字符串就是给自己开 XSS 口子。
+              nm.textContent = `${s.tool}(${JSON.stringify(s.args || {})})`;
+              line.append(st, nm);
+              box.appendChild(line);
+            }
+            const row = document.createElement("div");
+            row.className = "rowline";
+            const yes = document.createElement("button");
+            yes.className = "btn primary sm"; yes.textContent = "确认执行";
+            yes.addEventListener("click", () => { box.remove(); start(null, { confirm: true }); });
+            const no = document.createElement("button");
+            no.className = "btn ghost sm"; no.textContent = "取消";
+            no.addEventListener("click", () => { box.remove(); agentSetStatus("已取消，没有执行任何写操作", "warn"); });
+            row.append(yes, no);
+            box.appendChild(row);
+            steps.appendChild(box);
+            agentSetStatus("等你确认写操作", "warn");
+            return;
+          }
+          if (ev.type === "step_start") {
+            const r = agentRows.get(ev.step_id);
+            if (r) { r.st.textContent = "执行中"; r.nm.textContent = ev.tool; }
+            return;
+          }
+          if (ev.type === "step_ok") {
+            const r = agentRows.get(ev.step_id);
+            if (r) {
+              r.el.classList.add("ok");
+              r.st.textContent = ev.degraded_from ? "降级" : "完成";
+              r.nm.textContent = ev.tool + (ev.degraded_from ? `（原 ${ev.degraded_from}）` : "");
+              r.ms.textContent = `${ev.cost_ms} ms`;
+              if (ev.degraded_from) r.el.classList.add("warn");
+            }
+            return;
+          }
+          if (ev.type === "step_failed") {
+            const r = agentRows.get(ev.step_id);
+            if (r) {
+              r.el.classList.add("bad");
+              r.st.textContent = "失败";
+              r.nm.textContent = `${ev.tool}：${ev.error || "未产出"}`;
+            }
+            return;
+          }
+          if (ev.type === "step_skipped") {
+            const r = agentRows.get(ev.step_id);
+            if (r) {
+              r.el.classList.add("warn");
+              r.st.textContent = "跳过";
+              r.nm.textContent = `${ev.tool}：${ev.reason || "上游未产出"}`;
+            }
+            return;
+          }
+          if (ev.type === "replan") {
+            const d = document.createElement("div");
+            d.className = "agentstep warn";
+            const st = document.createElement("span"); st.className = "st"; st.textContent = "重规划";
+            const nm = document.createElement("span"); nm.className = "nm";
+            nm.textContent = `第 ${ev.attempt} 次：${(ev.problems || []).join("；")}`;
+            d.append(st, nm);
+            steps.appendChild(d);
+            return;
+          }
+          if (ev.type === "awaiting_user") {
+            const box = document.createElement("div");
+            box.className = "agentask";
+            const p = document.createElement("p");
+            p.textContent = ev.question || "需要你确认一下";
+            box.appendChild(p);
+            const row = document.createElement("div");
+            row.className = "rowline";
+            for (const opt of ev.options || []) {
+              const b = document.createElement("button");
+              b.className = "btn sm";
+              b.textContent = String(opt);
+              b.addEventListener("click", () => { box.remove(); start({ choice: opt }); });
+              row.appendChild(b);
+            }
+            box.appendChild(row);
+            steps.appendChild(box);
+            agentSetStatus("等你回答");
+            return;
+          }
+          if (ev.type === "plan_failed") {
+            agentSetStatus("规划失败：" + (ev.problems || []).join("；"), "bad");
+            return;
+          }
+          if (ev.type === "run_done") {
+            if (ev.awaiting_user) { agentSetStatus("等你回答"); return; }
+            if (ev.awaiting_confirmation) { agentSetStatus(`等你确认 ${ev.preview_count || 0} 个写操作`, "warn"); return; }
+            if (ev.ok) {
+              agentSetStatus(`完成 · 证据 ${ev.evidence_count} 条 · ${ev.cost_ms} ms${ev.replan_count ? ` · 重规划 ${ev.replan_count} 次` : ""}`, "ok");
+            } else {
+              agentSetStatus(`未通过：${ev.cause || "未知原因"} · ${ev.cost_ms} ms`, "bad");
+            }
+          }
+        },
+      });
+    } catch (e) {
+      if (e && e.name === "AbortError") agentSetStatus("已停止", "warn");
+      else agentSetStatus("请求失败：" + (e && e.message ? e.message : e), "bad");
+    } finally {
+      setBusy(false);
+      agentAbort = null;
+      loadHistory();
+    }
+  };
+
+  // 最近运行：只显示状态（通过/未通过、几步、多久），**不显示文案内容** ——
+  // 记忆库里本来就没存产出，这里也不该从别处再拼一份出来。
+  const histBox = $("#agentHistory");
+  const loadHistory = async () => {
+    if (!histBox) return;
+    try {
+      const d = await getAgentHistory(5);
+      histBox.textContent = "";
+      if (!d || !Array.isArray(d.runs) || !d.runs.length) return;
+      const cap = document.createElement("div");
+      cap.className = "hint";
+      cap.textContent = d.readonly ? "只读演示版不记录运行历史" : "最近运行（只存状态，不存文案内容）";
+      histBox.appendChild(cap);
+      for (const r of d.runs) {
+        const line = document.createElement("div");
+        line.className = "agenthist-row";
+        const t = document.createElement("span"); t.className = "t";
+        const dt = new Date(r.ts);
+        t.textContent = Number.isNaN(dt.getTime())
+          ? "—"
+          : `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
+        const g = document.createElement("span"); g.className = "g"; g.textContent = r.goal || "（无任务描述）";
+        const s = document.createElement("span"); s.className = "s" + (r.ok ? " ok" : "");
+        s.textContent = r.ok ? `通过 · ${(r.steps || []).length} 步` : `未通过 · ${r.cause || "未知"}`;
+        line.title = `${r.plan_source || ""} · ${r.cost_ms || 0} ms`;
+        line.append(t, g, s);
+        histBox.appendChild(line);
+      }
+    } catch {
+      // 历史拿不到不该影响跑任务；这条卡本来就不是主流程。
+      histBox.textContent = "";
+    }
+  };
+  loadHistory();
+
+  runBtn.addEventListener("click", () => start(null));
+  stopBtn.addEventListener("click", () => { if (agentAbort) agentAbort.abort(); });
+  goalEl.addEventListener("keydown", (e) => {
+    // 回车即运行：这块是诊断面板，不是聊天框，不需要换行。
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); start(null); }
+  });
+}
+
+/** 探活回来之后调用：只读演示版把 Agent 输入与按钮锁掉，并说明原因。 */
+function agentReflectReadonly() {
+  const runBtn = $("#btnAgentRun");
+  const goalEl = $("#agentGoal");
+  if (!runBtn) return;
+  const ro = S.probe?.capabilities?.readonly === true;
+  runBtn.disabled = ro;
+  if (goalEl) goalEl.disabled = ro;
+  if (ro) agentSetStatus("线上演示只读：Agent 运行只在本机可用", "warn");
+}
+
 function bindSettings() {
   $("#btnSaveCfg").addEventListener("click", async () => {
     setConfig({
@@ -8798,7 +9842,7 @@ document.addEventListener("DOMContentLoaded", boot);
 
 > 传输层：配置读写、探活（成功 60s / 失败 5s 双档 TTL）、SSE 解析、上传 / 生图 / 识图 / LLM 请求
 >
-> 234 行｜9.0 KB｜sha256:2a9fd8c1dc
+> 262 行｜10.3 KB｜sha256:9ac5aefd81
 
 ````javascript
 /**
@@ -8974,6 +10018,34 @@ export async function postChat({ message, imageKey, templateId, onEvent, signal 
   return streamSSE(resp, onEvent, signal);
 }
 
+/**
+ * Agent 编排（SSE）。和 postChat 的区别：这里**不做本地意图判断**，
+ * 一句话直接交给服务端的规划器拆步骤 —— 所以它能看到"这一步为什么失败"。
+ *
+ * 断线重连由浏览器自己发起时带不上 body，所以这里显式把 runId 放进 query：
+ * 服务端优先用 query 里的 runId 找事件日志，找不到再回退到 body。
+ */
+export async function postAgent({ goal, ctx = {}, answers = null, sessionId = "", runId = "", confirm = false, onEvent, signal }) {
+  const resp = await fetch(apiUrl("/api/agent/stream"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ goal, ctx, answers, sessionId, runId, confirm: confirm === true }),
+    signal,
+  });
+  if (!resp.ok || !resp.body) {
+    const text = await resp.text().catch(() => "");
+    throw new Error(`/api/agent/stream HTTP ${resp.status}: ${text.slice(0, 300)}`);
+  }
+  return streamSSE(resp, onEvent, signal);
+}
+
+/** 最近的运行记录（trace 面板打开时拉一次）。只读接口，演示版也能用。 */
+export async function getAgentHistory(limit = 8) {
+  const resp = await fetch(apiUrl(`/api/agent/history?limit=${limit}`));
+  if (!resp.ok) throw new Error(`/api/agent/history HTTP ${resp.status}`);
+  return resp.json();
+}
+
 export async function uploadImage(file) {
   const form = new FormData();
   form.append("file", file);
@@ -9041,7 +10113,7 @@ export function downloadJSON(filename, obj) {
 
 > 编排层：意图判定（含否定）、画幅解析、主体抽取、`runLocalTurn` 七步流程；浏览器与服务端共用同一份
 >
-> 757 行｜44.2 KB｜sha256:0092aeea64
+> 729 行｜41.9 KB｜sha256:25e9d4b66c
 
 ````javascript
 /**
@@ -9068,9 +10140,10 @@ export function downloadJSON(filename, obj) {
 
 import {
   matchTemplate, diagnoseConversionDriver, buildStyleLock, composePrompt,
-  composeImg2ImgPrompt, planImagePack, auditPlan, detectCategory, TEMPLATES,
+  composeImg2ImgAttempt, planImagePack, auditPlan, detectCategory, TEMPLATES,
   ANGLES, SHOTS, FIGURE_SPEC, infoArchitecture, figureForTemplate,
-  RATIO_PIXELS,
+  RATIO_PIXELS, extractSubject, buildImg2ImgScene, pickImageRoute,
+  IMG2IMG_USAGE_CONTRAST,
 } from "./prompt-engine.js";
 import { probeServer, postChat, generateImage, callVision, callLLM, hasImageKey, getConfig } from "./api.js";
 
@@ -9201,180 +10274,76 @@ export function parseRatio(message) {
   return { ratio: "1:1", size: RATIO_PIXELS["1:1"], explicit: false, scope: "none" };
 }
 
-/* ─────────────── 从一句话里抠出「产品主体」 ───────────────
- * 为什么值得单独写一段、而不是 `replace` 一把梭：
- * 主体会被拼进每一张图的 Prompt（"Subject and scene: ___"），抽脏了 14 张图全脏。
- * 之前用一串顺序 replace，会把 "帮我给这款宠物自动喂食器做一整套主图和详情页，走痛点驱动"
- * 抽成 "给这款宠物自动喂食器一整套和，走痛点驱动" —— 连风格指令都被当成了产品名。
- * 现在的做法是三步：先从句里挑出「不是风格指令」的那一句 → 再切掉图类型之后的部分 → 最后剥噪声前后缀。
- */
-
-/** 图类型 / 平台词：出现在它之后的内容都不属于产品名 */
-const IMG_TOKEN = /(白底主图|白底图|主图|详情页|A\+|信息图|场景图|氛围图|社媒图|小红书图|小红书|TikTok图|买家秀|爆炸图|包装图|平铺图|微距图|细节图|多角度图|海报|banner|图片|图(?![一-龥]))/i;
+/* ─────────────────────── 事件契约（产出方与消费方共用一份） ─────────────────────── */
 
 /**
- * 🔴 英文图类型词。
- * 跨境场景里用户**大量直接写英文**（"make a product photo for wireless earbuds"），
- * 而原来整套抽取逻辑（IMG_TOKEN / STYLE_CLAUSE / NOISE_*）**全是中文模式**：
- * 英文指令词不在噪声表里 → 整句话被当成产品名。
- * 这直接导致产品位写着 "make me a product photo for wireless bluetooth earbuds"。
+ * usage 事件的成本三态 → 展示文本。
+ *
+ * 🔴 为什么是三态而不是两态：
+ *    原来的口径是 `cost ?? 0` —— 把「上游没返回成本」渲染成 $0.0000，
+ *    跟「真花了 0 块」**不可区分**：用户以为没花钱，实际服务端可能已经扣了钱。
+ *    三态：
+ *      · number          → 照实显示（$0.1234）
+ *      · null            → 明确未知（成本未返回）
+ *      · undefined / 无  → 压根没有 usage 信息，整行不显示（见 hasUsageRow）
+ *
+ * @param {number|null|undefined} cost
+ * @returns {string}
  */
-const IMG_TOKEN_EN = /\b(white ?background|main image|hero image|product photo|product shot|product image|lifestyle (?:photo|shot|image)|detail page|listing image|infographic|poster|banner|mockup|render|picture|image|photo|shot)\b/i;
-
-/**
- * 🔴 英文语序陷阱："a product photo **of / for** X" —— 产品在**图类型之后**。
- * 中文习惯是「X + 图类型」，直接沿用 `slice(0, 图类型位置)` 会把产品名整段切掉。
- * 所以必须**先**识别 of/for 结构，取后半段当候选。
- */
-const IMG_FOR_OF = /(?:photos?|images?|pictures?|shots?|renders?|visuals?|mockups?)\s+(?:of|for)\s+(.+)$/i;
-
-/** 风格 / 驱动 / 规格指令从句的识别词（命中即认为这句不是产品名） */
-const STYLE_CLAUSE = /(痛点|情绪|视觉|风格|调性|氛围|高级|简约|ins风|北欧|日系|复古|科技感|促销|节日|圣诞|黑五|Prime|大促|走.{0,6}驱动|驱动型|对比|偏冷|偏暖|干净|留白)/i;
-/**
- * 英文风格从句。
- * ⚠️ 刻意**不收** `tech` / `clean` 这类词 —— 它们太容易出现在正常品名里
- * （"Tech Organizer" / "Clean Brush"），收进来会把产品名当风格句过滤掉。
- */
-const STYLE_CLAUSE_EN = /\b(pain[- ]?point|visual|emotional|emotion|aesthetic|style|vibe|mood|premium|luxury|minimal(?:ist)?|scandinavian|nordic|japandi|vintage|retro|sale|promo|christmas|black friday|prime day|driven|moody|vibrant)\b/i;
-
-/** 噪声：反复剥到不再变化为止（`+` 让相邻噪声一次剥干净）
- *  🔴 顺序敏感：必须先剥「给/把」再剥「我」。
- *     否则 "给我们的硅胶婴儿餐盘" 会被 `给我` 抢先吃掉，剩成 "们的硅胶婴儿餐盘"（踩过）。
- *     去掉裸 `给我`，改成 给→我 两轮剥，`我们的` 也就能整体剥掉。
- */
-const NOISE_LEAD = [
-  /^(?:帮我|帮忙|请|麻烦|我想|我要|我需要|可以|能不能|可不可以|你好|你|下|然后|接着)+/,
-  /^(?:给|把|对|用|按照|按|基于|参考|针对|为)+/,
-  /^(?:这款|这个|这一款|这|一款|一个|一种|这种|我们的|我们|我的|我家|本款|该款|这款产品|产品|此款|此|那款|那个|我|们)+/,
-  /^(?:是|就是|为|叫做|叫|有)+/,
-  /^(?:做|生成|设计|画|制作|搞|弄|写|输出|来|出|要|需要|重新|再|拍)+/,
-];
-/**
- * 英文前导指令词（顺序同理：先剥长短语，再剥冠词/介词）
- * 🔴 组后必须带 `\b`：否则 "do" 会把 "dog harness" 啃成 "g harness"、
- *    "the" 会把 "theory book" 啃成 "ory book"（踩过）。
- */
-const NOISE_LEAD_EN = [
-  /^(?:please|pls|hey|hi|hello|can you|could you|would you|i'?d like|i would like|i want|i need|help me|give me|show me|make me|come up with|generate|create|design|draw|render|produce|build|make|do)+\b[\s,]*/i,
-  /^(?:a|an|the|some|one|of|for|about|with|on|to|in|my|our|your|its)+\b[\s,]*/i,
-  /^(?:product|item|listing|ecommerce|e-?commerce|amazon|shop|store)+\b[\s,]*/i,
-];
-/** 尾部动词（"…餐盘出一套"剥完量词后会剩个"出"） */
-const NOISE_VERB_TAIL = /(?:做|生成|设计|画|制作|搞|弄|写|输出|出|拍|来|再|重新|要|需要)+$/;
-/** 尾部营销形容词（"…做一张爆款主图" 会剩个 "爆款"） */
-const NOISE_ADJ_TAIL = /(?:爆款|爆品|热销|新款|大牌|高级感|高级|质感|大片感|大片|氛围感|简约|精品|同款|吸睛|亮眼|带感)+$/;
-/** 尾部量词短语（"…做一整套" / "…出 3 张"） */
-const NOISE_QUANT_TAIL = /(?:做|生成|设计|画|制作|搞|弄|写|输出|拍|来|再|重新)?(?:一|两|三|四|五|六|几|\d+)?(?:整|全)?(?:套|张|个|份|组|版)(?=$)/;
-/** 英文尾部收尾语 —— ⚠️ 刻意不收 set/pack/bundle：它们是正常品名（"gift set" / "3-pack"） */
-const NOISE_VERB_TAIL_EN = /(?:\b(?:for me|please|thanks|asap|right now|directly|now|images?|photos?|pictures?|shots?|renders?)\b[\s,]*)+$/i;
-const NOISE_ADJ_TAIL_EN = /(?:\b(?:premium|high[- ]end|luxury|viral|best[- ]selling|trendy|aesthetic)\b[\s,]*)+$/i;
-const NOISE_QUANT_TAIL_EN = /(?:\b(?:a|one|two|three|four|five|six|\d+)?\s?(?:full|whole|complete|entire)?\s?(?:sets?|bundles?)\b)$/i;
-const NOISE_EDGE = /^[的，,。.、:：;；!！?？\s"'“”‘’「」【】()（）]+|[的，,。.、:：;；!！?？\s"'“”‘’「」【】()（）]+$/g;
-
-/** 以「风格副词 + 风格词」开头的从句 = 纯风格指令（"走视觉驱动" / "要高级感"），不是产品名 */
-const STYLE_ONLY_LEAD = /^(?:走|要|偏|偏向|用|更|保持|按|做成)/;
-const STYLE_ONLY_LEAD_EN = /^(?:go|goes|use|used|make it|keep it|be|with a|in a|in an|using)\b/i;
-
-/**
- * 🔴 用于「整句是否只有图类型词」的**严格版** token（去掉裸 `图`）。
- * 裸 `图` 只该用来**截断**（"…产品图"），不能用来判空 ——
- * 否则 "图钉"/"图书架" 这类品名会被自己的第一个字误判成无产品。
- */
-const IMG_TOKEN_STRICT = /(白底主图|白底图|主图|详情页|A\+|信息图|场景图|氛围图|社媒图|小红书图|小红书|TikTok图|买家秀|爆炸图|包装图|平铺图|微距图|细节图|多角度图|海报|图片|banner)/i;
-
-/** 图类型前置标签（"主图：X" / "main image: X"）—— 切标签而不是整体丢弃 */
-const LABEL_ZH = /^[^：:]{0,8}(?:主图|详情页|场景图|氛围图|信息图|爆炸图|包装图|平铺图|微距图|海报)\s*[：:]\s*/;
-const LABEL_EN = /^[a-z ]{0,24}?\b(?:main image|hero image|product photo|product image|product shot|detail page|banner|poster)\b\s*[:：-]\s*/i;
-
-/** 噪声剥离 + 判定。`truncated` 表示这段是被「图类型」截断过的（残渣需额外检查） */
-function cleanCore(input, truncated) {
-  let s = String(input || "");
-  // 🔴 `orig` 是噪声剥离**之前**的原文。
-  //    纯风格句判定必须看原文 —— 尾部形容词会被 NOISE_ADJ_TAIL_EN 先剥掉，
-  //    "go premium" 剥完只剩 "go"、"make it look premium" 只剩 "it look"，就再也认不出来了（踩过）。
-  const orig = s;
-  for (let i = 0; i < 8; i++) {
-    const before = s;
-    for (const re of NOISE_LEAD) s = s.replace(re, "");
-    for (const re of NOISE_LEAD_EN) s = s.replace(re, "");
-    s = s.replace(NOISE_VERB_TAIL, "").replace(NOISE_ADJ_TAIL, "").replace(NOISE_QUANT_TAIL, "");
-    s = s.replace(NOISE_VERB_TAIL_EN, "").replace(NOISE_ADJ_TAIL_EN, "").replace(NOISE_QUANT_TAIL_EN, "");
-    s = s.replace(NOISE_EDGE, "").trim();
-    if (s === before) break;
-  }
-  s = s.replace(NOISE_EDGE, "").trim();
-
-  // 🔴 少于 2 个字符 = 抽取失败（"出" / "一张" 这种不是产品名）。
-  //    宁可返回空、由调用方兜底，也不要把半截垃圾拼进 14 张图的 Prompt。
-  if (s.length < 2) return "";
-
-  // 纯风格指令从句（"走视觉驱动" / "go premium"）—— 收窄判定：必须以风格副词起头 + 含风格词。
-  // 收窄是为了不误杀带风格词的品名（如"氛围灯"）。
-  // ⚠️ 用 `orig`（剥噪声前）判，不能用剥完的 `s`。
-  if (STYLE_ONLY_LEAD.test(orig) && STYLE_CLAUSE.test(orig)) return "";
-  if (STYLE_ONLY_LEAD_EN.test(orig) && STYLE_CLAUSE_EN.test(orig)) return "";
-
-  // 🔴 被图类型截过 → 再检查剩下的残渣是不是纯风格/数量词。
-  //    用来挡 "做一张促销海报 banner，走视觉驱动" 这类**根本没有产品名**的输入
-  //    （截完剩 "一张促销"，看着像主体，其实是残渣）。
-  //    只在「截过」时才判，避免误杀本身带风格词的品名（如"氛围灯"）。
-  if (truncated) {
-    const residue = s
-      .replace(/[的了和与及、，,。.\s]/g, "")
-      .replace(/(?:一|两|三|四|五|六|几|\d+)/g, "")
-      .replace(/(?:整|全|张|个|套|份|组|版)/g, "")
-      .replace(new RegExp(STYLE_CLAUSE.source.replace(/^\/|\/i$/g, ""), "gi"), "")
-      .replace(new RegExp(STYLE_CLAUSE_EN.source.replace(/^\/|\/i$/g, ""), "gi"), "");
-    if (residue.length < 2) return "";
-  }
-  return s;
-}
-
-/** 把单个从句清洗成候选主体；洗不出有意义的东西就返回 "" */
-function cleanCandidate(clause) {
-  let s = String(clause || "");
-
-  // ① 英文 of/for 语序优先：「a product photo for wireless earbuds」→ 取后半段
-  const fo = IMG_FOR_OF.exec(s);
-  if (fo) return cleanCore(fo[1], false);
-
-  // ② 🔴 整句除图类型词外别无他物（"hero image" / "主图" / "make me a product photo"）
-  //    → 这是**没有产品名**，必须在这里判掉。
-  //    否则尾部那个 "image" 会被 NOISE_VERB_TAIL_EN 当收尾语吃掉，残下 "hero" 冒充主体（踩过）。
-  const g = (re) => new RegExp(re.source, re.flags.replace("i", "") + "gi");
-  const noImg = s.replace(g(IMG_TOKEN_STRICT), " ").replace(g(IMG_TOKEN_EN), " ");
-  if (!cleanCore(noImg, false)) return "";
-
-  // ③ 「产品名 + 图类型」语序：切掉图类型之后的部分
-  const m = s.match(IMG_TOKEN) || s.match(IMG_TOKEN_EN);
-  const truncated = !!(m && m.index > 0);
-  if (truncated) s = s.slice(0, m.index);
-
-  // ④ 图类型在开头（"主图：X" / "main image: X"）→ 切前导标签，而不是整体丢弃
-  s = s.replace(LABEL_ZH, "").replace(LABEL_EN, "");
-
-  return cleanCore(s, truncated);
+export function formatUsageCost(cost) {
+  if (typeof cost === "number" && Number.isFinite(cost)) return `$${cost.toFixed(4)}`;
+  return "成本未返回";
 }
 
 /**
- * 抽出产品主体。
- * 🔴 逐句尝试（不是只挑一句就定案）："帮我出一张白底主图，产品是无线蓝牙耳机" 里
- *    前半句洗完是空的，必须能退到后半句。全部失败返回 ""，由调用方给占位符。
+ * usage 行要不要显示。
+ * 🔴 只有 cost **字段不存在**（undefined）才整行隐藏：连"耗时 + 备注"都没有的一行是噪声。
+ *    cost === null 是"有 usage、但成本未知" —— 那是**有信息量**的，必须显示。
+ *
+ * @param {{cost?: number|null, duration_ms?: number, note?: string}|null|undefined} usage
+ * @returns {boolean}
  */
-export function extractSubject(message) {
-  const raw = String(message || "").trim();
-  if (!raw) return "";
+export function hasUsageRow(usage) {
+  return Boolean(usage) && usage.cost !== undefined;
+}
 
-  const clauses = raw.split(/[，,。.；;！!？?\n]+/).map((s) => s.trim()).filter(Boolean);
-  const plain = clauses.filter((c) => !STYLE_CLAUSE.test(c) && !STYLE_CLAUSE_EN.test(c));
-  const queue = [...(plain.length ? plain : clauses)].sort((a, b) => b.length - a.length);
+/**
+ * degraded 事件（"流程跑完了，但有一环没跑成"）的字段契约。
+ *
+ * 🔴 与 error_message 的区别不是措辞，是**用户该做什么**：
+ *    error_message = 整轮失败 → 红色；degraded = 少了一环 → 中性。
+ *    例如：Prompt 已经产出并发出去了，只是没配图片 API Key 所以没出图 ——
+ *    这时候报 error 会让用户把已经拿到的 Prompt 一起丢掉。
+ *
+ * @param {{content?: string, reason?: string}} ev
+ * @returns {{content: string, reason: string}}
+ */
+export function normalizeDegraded(ev = {}) {
+  const content = typeof ev.content === "string" && ev.content.trim() ? ev.content.trim() : "部分环节未完成";
+  const reason = typeof ev.reason === "string" ? ev.reason.trim() : "";
+  return { content, reason };
+}
 
-  for (const c of queue) {
-    const got = cleanCandidate(c);
-    if (got) return got.slice(0, 120);
-  }
-  // 纯风格指令（"做一张促销海报，走视觉驱动"）没有产品名 → 返回空，让调用方兜底
-  return "";
+/**
+ * 图生图这一轮的 usage 事件。
+ *
+ * 🔴 cost 必须是 **null**，不能是 0：识图是**服务端代理**调的，本地拿不到真实花费。
+ *    写 0 等于对外宣称"这次没花钱"，与服务端实际的计费对不上（界面在说假话）。
+ *    null 在前端渲染成「成本未返回」，真实成本以服务端 usage 事件为准。
+ *
+ * 🔴 为什么抽成纯函数：这条契约（cost 到底是 null 还是数字）是跨端的，
+ *    抽出来才能在 Node 里直接断言 —— 写在 emit 调用点就只能靠 grep 源码。
+ *
+ * @param {number} durationMs 本轮耗时（毫秒）
+ * @returns {{type: string, cost: null, duration_ms: number, note: string}}
+ */
+export function img2imgUsageEvent(durationMs = 0) {
+  return {
+    type: "usage",
+    cost: null,
+    duration_ms: durationMs,
+    note: "识图由服务端代理，成本以服务端 usage 事件为准",
+  };
 }
 
 /* ─────────────────────── 本地一轮（离线可用） ─────────────────────── */
@@ -9382,7 +10351,7 @@ export function extractSubject(message) {
 /**
  * 完全本机执行的编排：不发起任何网络请求（除非配置了图片 key 且用户要求出图）。
  */
-export function runLocalTurn({ message, attachment, onEvent, pack = false, explicitTemplateId = null } = {}) {
+export function runLocalTurn({ message, attachment, vision = null, referenceAttached = true, onEvent, pack = false, explicitTemplateId = null } = {}) {
   const emit = (ev) => onEvent && onEvent(ev);
   const t0 = Date.now();
   // 🔴 抽不出主体时给占位符，而不是把整句话当主体拼进 Prompt。
@@ -9459,11 +10428,19 @@ export function runLocalTurn({ message, attachment, onEvent, pack = false, expli
   emit({ type: "tool_result", name: "build_campaign_style_lock", content: styleLock.slice(0, 300) + " …" });
 
   // ⑤ 组装
-  const packPlan = wantPack
+  // 🔴 路由（唯一判定在 prompt-engine 的 pickImageRoute）：
+  //    带参考图 → 必须走图生图（composeImg2ImgPrompt）。
+  //    之前这里无条件用 composePrompt，于是**离线**路径下带附件的请求
+  //    会拿到一段"从零描述产品"的文生图 Prompt，而参考图同时被送给了生图接口 ——
+  //    模型收到的指令与图片互相矛盾，结果是重新设计一个产品（最贵的失败）。
+  const route = pickImageRoute({ attachment });
+  const packPlan = wantPack && route === "txt2img"
     ? planImagePack({ subject, driver: driver.driver, styleLock, pack: "pdp", amazonMain, heroRatio, pdpRatio })
     : null;
 
-  const single = wantPack ? packPlan.items[0] : composePrompt({
+  // 文生图组装参数（**只算一次**）：图生图被拒时要退回这条路径，退回时必须用同一套口径，
+  // 否则"有参考图"与"没参考图"会产出两份不同的 Prompt，用户对不上账。
+  const txt2imgArgs = {
     subject,
     templateId: m.id,
     // 🔴 图型由**选中的模板**决定（TEMPLATE_FIGURE 里 25 个模板都有归属）。
@@ -9478,7 +10455,40 @@ export function runLocalTurn({ message, attachment, onEvent, pack = false, expli
     headline: "",
     purpose: `${tpl.name}`,
     includePlatformReserve: /国内|淘宝|天猫|京东/.test(message),
-  });
+  };
+
+  // 🔴 图生图：图型能不能靠改原图做出来，由**当轮匹配到的模板**决定（不是写死 lifestyle-scene）。
+  //    信息图/尺寸图/多角度网格/包装这类图型靠"改原图"做不出来 ——
+  //    文字与标注必须重绘、网格必须与原图逐格对齐，硬做只会产出"看着像但不是那个图型"的图。
+  //    此时**改走文生图**并把原因说清楚；绝不把空 Prompt 当正常 Prompt 往下走，
+  //    也绝不偷偷换成 lifestyle-scene 然后让用户以为"信息图已经改好了"。
+  const attempt = route === "img2img"
+    ? composeImg2ImgAttempt({
+      target: message,
+      // 🔴 场景描述的优先级：识图结果（服务端才有）→ 用户话里的主体 → "new environment"。
+      //    识图失败只影响**这一段文字**，不影响"要不要把参考图送上去"（那是 route 的事）。
+      //    离线路径拿不到 vision，自然退到主体。
+      scene: buildImg2ImgScene({ visionRaw: vision?.raw, visionAnalysis: vision?.analysis, message }),
+      styleLock,
+      templateId: m.id,
+      sizeRatio: size,
+      category: cat.category,
+      // 上游到底收不收参考图（服务端按配置判定）。false 时 Prompt 换成"无参考图"措辞，
+      // 否则就是给模型下一条它无法执行的命令。
+      referenceAttached,
+    })
+    : null;
+  if (attempt?.rejected) {
+    emit({
+      type: "degraded",
+      content: `「${tpl.name}」这个图型不能靠改原图做出来（${attempt.reason}），已改走文生图 —— 参考图不参与生成。`,
+      reason: attempt.reason,
+    });
+  }
+
+  const single = route === "img2img"
+    ? (attempt.rejected ? composePrompt(txt2imgArgs) : attempt.built)
+    : (wantPack ? packPlan.items[0] : composePrompt(txt2imgArgs));
 
   emit({ type: "tool_call", name: "compose_prompt", input: {} });
   emit({
@@ -9499,12 +10509,19 @@ export function runLocalTurn({ message, attachment, onEvent, pack = false, expli
     type: "usage",
     cost: 0,
     duration_ms: Date.now() - t0,
-    note: "本地编排，未调用任何模型 API（成本 0）",
+    // 🔴 口径要窄：这一步确实没调模型，但同一轮里可能有识图（服务端）。
+    //    原来写「未调用任何模型 API」—— 识图 429 的那一轮，这句话就是假的。
+    note: "规则编排：未调用生图/对话模型（成本 0）",
   });
 
   return {
     subject, templateId: m.id, template: tpl, match: m, driver, category: cat,
     styleLock, single, packPlan, audit, wantGenerate, size, ratio, amazonMain, heroRatio, pdpRatio,
+    // 🆕 路由与"图生图是否被拒"要给调用方（服务端要据此决定：发什么 mode、拿哪段 Prompt）。
+    //    以前服务端自己再判一次，于是"界面显示的 Prompt"与"实际发出去的 Prompt"能不一致。
+    route,
+    img2imgRejected: Boolean(attempt?.rejected),
+    img2imgReason: attempt?.rejected ? attempt.reason : "",
   };
 }
 
@@ -9698,7 +10715,10 @@ export async function generateOne({ prompt, size, imageKey, onEvent, signal }) {
       type: "file_output",
       url: r.url,
       filename: r.filename,
-      description: `${r.mode} · ${shownRatio} · ${((r.elapsedMs || Date.now() - t0) / 1000).toFixed(1)}s`,
+      ready: r.ready,
+      readyUrl: r.readyUrl || null,
+      reviewReasons: r.reviewReasons || [],
+      description: `${r.mode} · ${shownRatio} · ${((r.elapsedMs || Date.now() - t0) / 1000).toFixed(1)}s${r.ready === false ? " · 待复核" : " · 可直用"}`,
     });
     return r;
   } catch (e) {
@@ -9752,14 +10772,20 @@ export async function runImg2ImgTurn({ message, attachment, onEvent, signal }) {
 
   const { size } = parseRatio(message);
   const styleLock = buildStyleLock({});
-  const built = composeImg2ImgPrompt({
+  // 🔴 与服务端走**同一个**尝试函数（composeImg2ImgAttempt）：
+  //    判定"这个图型能不能靠改原图做出来"只有一份实现，两端不会给出两种答案。
+  //    这条路径固定用 lifestyle-scene（用户没说要哪种图型，只说"改改这张图"），
+  //    它天然支持换背景 → 不会被拒。
+  const attempt = composeImg2ImgAttempt({
     target: message,
-    scene: vision?.analysis?.summary || extractSubject(message) || "new environment",
+    // 🔴 场景描述只有这一份实现（buildImg2ImgScene），服务端也是同一份 ——
+    //    以前浏览器端与服务端各写一遍、优先级还不一样，同一张参考图会得到两种场景描述。
+    scene: buildImg2ImgScene({ visionRaw: vision?.raw, visionAnalysis: vision?.analysis, message }),
     styleLock,
     templateId: "lifestyle-scene",
-    figure: "scene",
     sizeRatio: size,
   });
+  const built = attempt.built;
   emit({
     type: "ai_response",
     content: [
@@ -9770,13 +10796,31 @@ export async function runImg2ImgTurn({ message, attachment, onEvent, signal }) {
       `**图生图**：保留产品本身（颜色 / 材质 / 印花 / 版型），改造场景、姿态、光线、风格。`,
       `> 注意：Prompt 里写的是 \`preserving the original product identity, pattern, colors and material\` —— **不是** preserving composition。构图本来就要变，要保留的是产品身份。`,
       ``,
+      // 🔴 正反例对照：模型最容易走偏的就是"参考图只是灵感"这一步，
+      //    所以把两种错误推理与正确做法并排列出来（参考项目用 ❌ 反例清单堵同一条推理路径）。
+      //    文案沉在 prompt-engine 的 IMG2IMG_USAGE_CONTRAST：浏览器端与服务端必须出同一份，
+      //    两边各写一遍文案，迟早分叉成"两种真相"。
+      `### 参考图怎么用（两种走偏）`,
+      ...IMG2IMG_USAGE_CONTRAST,
+      ``,
       `### Final Image Prompt`,
       "```text",
       built.prompt,
       "```",
+      // 交付前核对（文件层面 / 成图层面，与 Prompt 无关）—— 与 txt2img 路径同格式，见 buildBriefMarkdown。
+      ...(built.meta?.deliveryChecklist?.length
+        ? [
+            `**交付前核对（文件层面，Prompt 管不到）**`,
+            ...built.meta.deliveryChecklist.map((n) => `- ${n}`),
+            ``,
+          ]
+        : []),
     ].join("\n"),
   });
-  emit({ type: "usage", cost: 0, duration_ms: Date.now() - t0, note: "识图由服务端代理" });
+  // 🔴 成本写 null 而不是 0：识图是**服务端代理**调的，本地拿不到真实花费。
+  //    写 0 等于对外宣称"这次没花钱"，与服务端实际的计费对不上（界面在说假话）。
+  //    真实成本以服务端 usage 事件为准。口径见 img2imgUsageEvent（可被自检直接断言）。
+  emit(img2imgUsageEvent(Date.now() - t0));
   return { mode: "img2img", prompt: built.prompt, size, meta: built.meta, vision };
 }
 
@@ -9800,14 +10844,435 @@ export async function polishSubject({ subject, onEvent }) {
   }
 }
 
-export { ANGLES, SHOTS, FIGURE_SPEC, infoArchitecture, planImagePack, auditPlan, composePrompt, buildStyleLock, diagnoseConversionDriver, matchTemplate, detectCategory, TEMPLATES, figureForTemplate };
+export { ANGLES, SHOTS, FIGURE_SPEC, infoArchitecture, planImagePack, auditPlan, composePrompt, buildStyleLock, diagnoseConversionDriver, matchTemplate, detectCategory, TEMPLATES, figureForTemplate, extractSubject };
+````
+
+#### `assets/img2img-fit.js`
+
+> 图生图适用性表：per-template 判断「这张参考图能不能当参考」（5 个模板明确拒绝 + 保留要素清单）。**刻意与生成物 `templates.js` 分开** —— 生成物不手改，判断单独成表
+>
+> 165 行｜7.7 KB｜sha256:4e04f1910e
+
+````javascript
+/**
+ * per-template 图生图适用性表。
+ *
+ * 为什么要有这张表（而不是"25 个模板一律支持图生图"）：
+ *   assets/templates.js 里 25 个模板的 `supports_image_reference` 恒为 true，
+ *   所以界面上「支持参考图」那一列一直在说假话 —— 用户选了「信息图/A+Content」，
+ *   界面说"支持"，实际图生图产出的东西跟信息图毫无关系（文字、callout、连线全要重绘）。
+ *   本表把"能不能靠改原图得到这个图型"变成**可查的事实**，而不是模板作者随手写的 true。
+ *
+ * ── 判据（满足任一条即 supported:false）──────────────────────────────
+ *   ① **产出结构必须由原图逐格/逐字决定**：改了就会指错位置或造出假信息。
+ *      · 信息图：callout 图标与连线指向具体部件，换场景后标注会指错；
+ *        图内文字必须重绘，而重绘 = 不再是"基于原图"。
+ *      · 尺寸规格图：数字与步骤必须与实物规格一致，模型重绘会把 30cm 写成 35cm。
+ *      · 多角度网格：每一格都要与原图同角度同机位，换场景后 4 格对不上。
+ *      · 使用前后对比：前后两张必须同机位同主体，否则"前后"根本不成立。
+ *   ② **细节必须依赖原图本身**：换背景会连带把细节改掉。
+ *      · 包装图：印刷、条码、标签位都在包装上，改背景等于重画包装成另一个包装。
+ *
+ * ── preserve 的语义 ─────────────────────────────────────────────────
+ *   沿用 assets/prompt-engine.js 里 composeImg2ImgPrompt() 已有的四元组
+ *   （product identity / pattern / colors / material），各模板在此之上追加
+ *   "这个图型还必须额外保留什么"。表里的 preserve 写全量，
+ *   引擎负责与四元组求并集（所以 lifestyle-scene 恰好等于四元组）。
+ */
+export const IMG2IMG_FIT = {
+  "hero-image": {
+    supported: true,
+    reason: "白底主图只换背景与打光，产品本体不重绘",
+    preserve: ["product identity", "pattern", "colors", "material", "product proportions"],
+  },
+  "lifestyle-scene": {
+    supported: true,
+    reason: "场景图天然可换背景，产品身份是唯一不可动的部分",
+    preserve: ["product identity", "pattern", "colors", "material"],
+  },
+  "flat-lay": {
+    supported: true,
+    reason: "平铺图换台面与光位即可，单件产品外观不重绘",
+    preserve: ["product identity", "pattern", "colors", "material", "product proportions"],
+  },
+  "detail-macro": {
+    supported: true,
+    reason: "微距图换背景与打光，材质纹理必须原样保留",
+    preserve: ["product identity", "pattern", "colors", "material", "surface texture detail"],
+  },
+  "poster-banner": {
+    supported: true,
+    reason: "促销海报换背景与配色，主图产品不重绘（文案由模型重排）",
+    preserve: ["product identity", "pattern", "colors", "material", "brand logo placement"],
+  },
+  "social-media": {
+    supported: true,
+    reason: "社媒素材换场景与色调，产品本体不重绘",
+    preserve: ["product identity", "pattern", "colors", "material", "product proportions"],
+  },
+  "ugc-style": {
+    supported: true,
+    reason: "买家秀换环境，产品本体不重绘",
+    preserve: ["product identity", "pattern", "colors", "material", "product proportions"],
+  },
+  "model-showcase": {
+    supported: true,
+    reason: "模特展示换背景与光位，服装与版型不重绘",
+    preserve: ["product identity", "pattern", "colors", "material", "garment fit on model"],
+  },
+  "before-after": {
+    supported: false,
+    reason: "使用前后对比的两张必须与原图同机位同主体，换场景后「前后」不成立",
+    preserve: [],
+  },
+  "packaging": {
+    supported: false,
+    reason: "包装的印刷/条码/标签位都在包装本身上，换背景会连带把包装重画成另一个包装",
+    preserve: [],
+  },
+  "infographic": {
+    supported: false,
+    reason: "信息图的 callout 图标与连线指向具体部件，文字必须重绘；换场景后标注会指错位置",
+    preserve: [],
+  },
+  "creative-concept": {
+    supported: true,
+    reason: "创意概念图换氛围与光效，产品本体不重绘",
+    preserve: ["product identity", "pattern", "colors", "material"],
+  },
+  "size-spec": {
+    supported: false,
+    reason: "尺寸图的数字与步骤必须与实物规格一致，模型重绘会把 30cm 写成 35cm（造出假规格）",
+    preserve: [],
+  },
+  "multi-product": {
+    supported: true,
+    reason: "多产品组合换背景，件数与相对位置不变",
+    preserve: ["product identity", "pattern", "colors", "material", "product count and arrangement"],
+  },
+  "livestream": {
+    supported: true,
+    reason: "直播间场景换背景与灯光，产品不重绘",
+    preserve: ["product identity", "pattern", "colors", "material"],
+  },
+  "try-on-virtual": {
+    supported: true,
+    reason: "虚拟试穿换背景与光位，服装与人像不重绘",
+    preserve: ["product identity", "pattern", "colors", "material", "garment fit on model"],
+  },
+  "exploded-view": {
+    supported: true,
+    reason: "拆解图换背景与光位，部件结构与装配顺序保持不变",
+    preserve: ["product identity", "pattern", "colors", "material", "part structure and order"],
+  },
+  "ghost-mannequin": {
+    supported: true,
+    reason: "隐形模特换背景与光位，服装版型不重绘",
+    preserve: ["product identity", "pattern", "colors", "material", "garment silhouette"],
+  },
+  "multi-angle-grid": {
+    supported: false,
+    reason: "多角度网格要求每格与原图同角度同机位，换场景后 4 格无法保持一致",
+    preserve: [],
+  },
+  "magazine-editorial": {
+    supported: true,
+    reason: "杂志大片换场景与影调，产品本体不重绘",
+    preserve: ["product identity", "pattern", "colors", "material", "product proportions"],
+  },
+  "seasonal-campaign": {
+    supported: true,
+    reason: "季节主题换场景与色调，产品本体不重绘",
+    preserve: ["product identity", "pattern", "colors", "material", "product proportions"],
+  },
+  "luxury-atmospherics": {
+    supported: true,
+    reason: "奢华氛围渲染换环境与光线，产品本体不重绘",
+    preserve: ["product identity", "pattern", "colors", "material"],
+  },
+  "device-mockup": {
+    supported: true,
+    reason: "设备界面模型换背景与光位，设备外形不重绘",
+    preserve: ["product identity", "pattern", "colors", "material", "device frame shape"],
+  },
+  "storefront": {
+    supported: true,
+    reason: "店铺门面换时间与天气，店铺结构不变",
+    preserve: ["product identity", "pattern", "colors", "material"],
+  },
+  "sports-campaign": {
+    supported: true,
+    reason: "运动广告换场景与动态感，产品本体不重绘",
+    preserve: ["product identity", "pattern", "colors", "material", "product proportions"],
+  },
+};
+
+/**
+ * 查某个模板能不能走图生图。
+ *
+ * 🔴 查不到就**保守拒掉**（supported:false），不默认放行：
+ *   放行的代价是"模型重画了一个新产品，用户以为在改自己的图"——
+ *   那是本项目最贵的一类失败（用户拿到的是别人的产品，还要重新上架）。
+ *   拒掉的代价只是"这个模板暂时用不了图生图"，用户还能走文生图。
+ */
+export function img2imgFit(templateId) {
+  const hit = Object.prototype.hasOwnProperty.call(IMG2IMG_FIT, templateId) ? IMG2IMG_FIT[templateId] : null;
+  return hit || { supported: false, reason: "未知模板，默认不提供图生图", preserve: [] };
+}
+````
+
+#### `assets/failure-modes.js`
+
+> 失败模式反查表：11 条「症状 → 原因 → 护栏 → 所在层」，护栏指向真实存在的函数而不是 grep 字符串；`guardCoverage()` 自报覆盖率
+>
+> 238 行｜9.3 KB｜sha256:d3f827246e
+
+````javascript
+/**
+ * 失败模式反查表（机器可查）。
+ *
+ * 存在理由：出图这件事的失败**几乎全是静默的** —— Prompt 里少写了"不要重新设计"，
+ * 模型就重新设计了一个产品；图里中文笔画写错了，没人核就上架了。
+ * 之前这些风险散在代码里（谁记得住"中文要逐字核对"？），于是没人能回答
+ * "这类翻车我们到底防住了没有"。本表把每个失败模式与**代码里真实存在的护栏**绑在一起，
+ * 断言可以逐条核对：护栏被删了 → 断言立刻红。
+ *
+ * 🔴 guard 字段写的是**人话**（便于读），但真正被机器核对的是 GUARD_CHECKS 里
+ *    同一字符串对应的**真跑**判定函数 —— 不是 grep 源码字符串。
+ *    grep 只能证明"代码里出现过这个词"，证明不了护栏真的还在起作用。
+ *
+ * layer 字段：该失败模式发生在哪一层
+ *   prompt      —— Prompt 文本层（模型读到/没读到就翻了）
+ *   composition —— 画面构成层（占比 / 留白 / 角度 / 背景节奏）
+ *   image       —— 成图层（像素本身不对）
+ *   delivery    —— 交付层（文件打标 / 上传口径）
+ */
+
+import {
+  HEX, hexify, platformReserve, AMAZON_MAIN_IMAGE, FIGURE_SPEC,
+  rhythmBackground, assignAngles, auditPlan, composePrompt, composeImg2ImgPrompt,
+  detectCategory, PROMPT_MAX_CHARS, pickImageRoute,
+} from "./prompt-engine.js";
+import { auditPixels, IMAGE_RULES } from "./image-audit.js";
+
+/**
+ * 失败模式表：11 条。
+ * verified = true 表示这条的护栏**已在本仓落地**，并由 GUARD_CHECKS 逐条核对。
+ */
+export const FAILURE_MODES = [
+  {
+    id: "FM-01",
+    symptom: "品牌色漂移",
+    cause: "颜色只写形容词没写 hex",
+    guard: "HEX + hexify()",
+    layer: "prompt",
+    verified: true,
+  },
+  {
+    id: "FM-02",
+    symptom: "Logo 区被填满",
+    cause: "没写平台预留区，首图左上角 200×100 被 logo 压住",
+    guard: "PLATFORM_RESERVE 预留坐标",
+    layer: "prompt",
+    verified: true,
+  },
+  {
+    id: "FM-03",
+    symptom: "背景非纯白",
+    cause: "背景色没钉死成 #FFFFFF，出图偏灰偏暖",
+    guard: "AMAZON_MAIN_IMAGE.background + image-audit.auditPixels",
+    layer: "image",
+    verified: true,
+  },
+  {
+    id: "FM-04",
+    symptom: "产品占比失控",
+    cause: "没写数字化产品占比，模型自己决定产品占多少画面",
+    guard: "FIGURE_SPEC.productPct",
+    layer: "composition",
+    verified: true,
+  },
+  {
+    id: "FM-05",
+    symptom: "留白丢失",
+    cause: "没写留白下限，画面被塞满，缩略图上看不清商品",
+    guard: "FIGURE_SPEC.whitespacePct",
+    layer: "composition",
+    verified: true,
+  },
+  {
+    id: "FM-06",
+    symptom: "连续同背景疲劳",
+    cause: "整套图背景不变，第 5 张开始像同一张",
+    guard: "rhythmBackground() 背景节奏",
+    layer: "composition",
+    verified: true,
+  },
+  {
+    id: "FM-07",
+    symptom: "角度雷同",
+    cause: "多图角度没轮换，连续同角度",
+    guard: "assignAngles() + auditPlan() 角度自检",
+    layer: "composition",
+    verified: true,
+  },
+  {
+    id: "FM-08",
+    symptom: "详情页退化成纯产品图",
+    cause: "详情页没起 infographic 结构，只剩一张产品图",
+    guard: "E-commerce infographic 起头 + auditPlan() 断言",
+    layer: "prompt",
+    verified: true,
+  },
+  {
+    id: "FM-09",
+    symptom: "图生图被降级成文生图",
+    cause: "带参考图的请求走了文生图组装器，参考图被静默丢弃",
+    guard: "pickImageRoute() 路由 + composeImg2ImgPrompt 参考图强制句",
+    layer: "prompt",
+    verified: true,
+  },
+  {
+    id: "FM-10",
+    symptom: "中文字笔画错误",
+    cause: "模型写中文缺笔/错字/结构乱，无人逐字核对就上架",
+    guard: "交付清单里的中文笔画核对项",
+    layer: "delivery",
+    verified: true,
+  },
+  {
+    id: "FM-11",
+    symptom: "品类脆弱性翻车",
+    cause: "服装/鞋包对面料垂坠与人体比例要求高，这一代模型容易翻车",
+    guard: "detectCategory().fragility + 交付清单提醒",
+    layer: "delivery",
+    verified: true,
+  },
+];
+
+/**
+ * guard → 存在性判定。
+ *
+ * 🔴 每条判定都是**真跑**：调用真实导出的函数、看真实返回值，
+ *    而不是 grep 源码里有没有出现过某个词 —— grep 证明不了护栏还在起作用。
+ *    例如"中文笔画核对项"要真的在 composePrompt 与 composeImg2ImgPrompt 的
+ *    deliveryChecklist 里；"品类脆弱性"要真的 detectCategory 返回 fragility
+ *    且高危品类真的进了交付清单。
+ */
+const GUARD_CHECKS = {
+  // 铁律 1：颜色必须 hex 化，且无法映射的概念要上报
+  "HEX + hexify()": () =>
+    typeof HEX?.white === "string" && HEX.white === "#FFFFFF" &&
+    typeof hexify === "function" && hexify("奶油白").applied.length > 0,
+
+  // 铁律 5：平台预留区坐标（左上角 200×100 必须留白）
+  "PLATFORM_RESERVE 预留坐标": () => {
+    const r = String(platformReserve("domestic") || "");
+    return /200x100/.test(r) && /logo/i.test(r);
+  },
+
+  // 首图背景必须 #FFFFFF，且成图能靠像素体检发现背景不对
+  "AMAZON_MAIN_IMAGE.background + image-audit.auditPixels": () =>
+    AMAZON_MAIN_IMAGE?.background === "#FFFFFF" &&
+    typeof auditPixels === "function" && Boolean(IMAGE_RULES),
+
+  // 铁律 2：产品占比必须是数字区间
+  "FIGURE_SPEC.productPct": () => {
+    const p = FIGURE_SPEC?.hero?.productPct;
+    return Array.isArray(p) && p.length === 2 && p.every((n) => typeof n === "number");
+  },
+
+  // 铁律 3：留白下限必须写死
+  "FIGURE_SPEC.whitespacePct": () => typeof FIGURE_SPEC?.hero?.whitespacePct === "number",
+
+  // 背景节奏：整套图背景必须轮换，不是同一个值
+  "rhythmBackground() 背景节奏": () => {
+    const a = rhythmBackground(0);
+    const b = rhythmBackground(1);
+    return typeof a === "string" && /^#[0-9A-F]{6}$/i.test(a) && a !== b;
+  },
+
+  // 多角度轮换 + 自检能抓到连续同角度
+  "assignAngles() + auditPlan() 角度自检": () => {
+    // ① 轮换真的发生了：3 张图拿到的是 3 个不同角度
+    const slots = assignAngles(3)?.slots;
+    if (!Array.isArray(slots) || slots.length !== 3) return false;
+    const angles = slots.map((s) => s.angle);
+    if (new Set(angles).size !== 3) return false;
+    // ② 自检真的能抓到违规：喂 3 张同角度，必须报出"连续 3 张同角度"
+    const same = ["front34", "front34", "front34"];
+    const problems = auditPlan({
+      subject: "陶瓷杯",
+      styleLock: "",
+      items: same.map((angle, i) => ({ code: `H${i + 1}`, prompt: "x", angle, shot: "中景", slot: "secondary", group: "hero" })),
+    });
+    return problems.some((p) => p.includes("连续 3 张同角度"));
+  },
+
+  // 详情页必须以 infographic 结构起头，且自检能抓到缺失
+  "E-commerce infographic 起头 + auditPlan() 断言": () => {
+    const withIt = composePrompt({ subject: "陶瓷杯", templateId: "infographic", infographic: true, figure: "pdp" });
+    if (!withIt.prompt.includes("E-commerce infographic")) return false;
+    const problems = auditPlan({
+      subject: "陶瓷杯",
+      styleLock: "",
+      items: [{ code: "P1", prompt: "只有一句产品描述", slot: "aplus", group: "pdp", angle: "front", shot: "中景" }],
+    });
+    return problems.some((p) => p.includes("E-commerce infographic"));
+  },
+
+  // 带参考图 → 必须走图生图组装器；且图生图 Prompt 必须带参考图强制句
+  "pickImageRoute() 路由 + composeImg2ImgPrompt 参考图强制句": () => {
+    const r = pickImageRoute({ attachment: { key: "k" } });
+    if (r !== "img2img") return false;
+    const built = composeImg2ImgPrompt({ target: "换成海边场景", scene: "海边", templateId: "lifestyle-scene" });
+    return built.meta?.mode === "img2img" && built.prompt.includes("Reference image is mandatory");
+  },
+
+  // 中文笔画核对项：文生图与图生图两条路径的交付清单里都必须在
+  "交付清单里的中文笔画核对项": () => {
+    const a = composePrompt({ subject: "陶瓷杯" })?.meta?.deliveryChecklist || [];
+    const b = composeImg2ImgPrompt({ target: "x", scene: "y" })?.meta?.deliveryChecklist || [];
+    return a.some((n) => n.includes("笔画")) && b.some((n) => n.includes("笔画"));
+  },
+
+  // 品类脆弱性：识别得出来、高危分级正确、且进了交付清单
+  "detectCategory().fragility + 交付清单提醒": () => {
+    if (detectCategory("连衣裙外套")?.fragility !== "high") return false;
+    if (detectCategory("陶瓷马克杯")?.fragility !== "low") return false;
+    const list = composePrompt({ subject: "连衣裙外套", category: "fashion" })?.meta?.deliveryChecklist || [];
+    return list.some((n) => n.includes("脆弱性"));
+  },
+};
+
+/**
+ * 某个 guard 对应的护栏是否真的还在。
+ * @param {string} guard FAILURE_MODES[].guard 里的字符串
+ * @returns {boolean}
+ */
+export function guardExists(guard) {
+  const check = GUARD_CHECKS[guard];
+  return typeof check === "function" && check() === true;
+}
+
+/**
+ * 逐条核对结果（给断言与人工排查用）。
+ * @returns {{id:string, guard:string, exists:boolean}[]}
+ */
+export function guardCoverage() {
+  return FAILURE_MODES.filter((f) => f.verified).map((f) => ({
+    id: f.id,
+    guard: f.guard,
+    exists: guardExists(f.guard),
+  }));
+}
 ````
 
 #### `assets/prompt-engine.js`
 
 > 规则引擎：色板 / 占比 / 信息架构 / 否定清单 / 角度景别 / Style Lock / 模板匹配 / Prompt 组装 / 机械自检 / 画幅映射表
 >
-> 1375 行｜70.9 KB｜sha256:bb0f32ef42
+> 1910 行｜105.2 KB｜sha256:b35834d751
 
 ````javascript
 /**
@@ -9823,6 +11288,7 @@ export { ANGLES, SHOTS, FIGURE_SPEC, infoArchitecture, planImagePack, auditPlan,
  */
 
 import { TEMPLATES, TEMPLATE_LIST, KEYWORD_INDEX } from "./templates.js";
+import { IMG2IMG_FIT, img2imgFit } from "./img2img-fit.js";
 
 /* ───────────────────────── 铁律常量表 ───────────────────────── */
 
@@ -10577,9 +12043,14 @@ export function matchTemplate(text, explicitOrOptions) {
 const CATEGORY_WORDS = {
   beauty: ["护肤", "精华", "面霜", "口红", "面膜", "洗面奶", "化妆品", "美妆", "skincare", "serum", "cream", "makeup"],
   electronics: ["耳机", "充电", "蓝牙", "音箱", "键盘", "鼠标", "手机", "电脑", "摄像头", "earbud", "charger", "speaker", "keyboard", "camera"],
-  food: ["咖啡", "茶", "零食", "食品", "坚果", "调味", "饮料", "coffee", "tea", "snack", "food", "sauce"],
+  /* 🔴 食品词必须写**具体形态**，不能只写"咖啡 / 茶"（2026-12-07 修）。
+   *    缺陷：`咖啡` 与 `杯` 同时命中时是平票，按对象顺序 food 先赢 ——
+   *    「陶瓷咖啡杯」被判成**食品**，category_tips 变成「细节微距 + 礼盒包装」，
+   *    P6 还会套上食品专属的健康声明词表。杯子是器皿，不是食物。
+   *    改成「咖啡豆 / 咖啡粉 / 茶叶 / 茶包」：既保住真食品，又不让器皿被误吞。 */
+  food: ["咖啡豆", "咖啡粉", "速溶咖啡", "茶叶", "茶包", "零食", "食品", "坚果", "调味", "饮料", "coffee bean", "ground coffee", "tea bag", "snack", "food", "sauce"],
   fashion: ["衬衫", "连衣裙", "外套", "T恤", "裤", "鞋", "包", "帽", "shirt", "dress", "jacket", "shoes", "bag"],
-  home: ["家居", "收纳", "厨房", "杯", "盘", "锅", "枕", "灯", "清洁", "home", "kitchen", "storage", "cup", "lamp"],
+  home: ["家居", "收纳", "厨房", "杯", "壶", "盘", "锅", "枕", "灯", "清洁", "咖啡机", "home", "kitchen", "storage", "cup", "lamp"],
   jewelry: ["项链", "耳环", "戒指", "手链", "首饰", "宝石", "necklace", "earring", "ring", "bracelet", "jewelry"],
   pet: ["宠物", "猫", "狗", "猫砂", "牵引", "pet", "cat", "dog", "litter", "harness"],
   outdoor: ["户外", "露营", "登山", "帐篷", "背包", "outdoor", "camping", "hiking", "tent"],
@@ -10590,11 +12061,333 @@ export function detectCategory(text) {
   for (const [cat, words] of Object.entries(CATEGORY_WORDS)) {
     for (const w of words) if (t.includes(w.toLowerCase())) hits.push({ cat, w });
   }
-  if (!hits.length) return { category: null, reason: "未识别出品类，跳过 category_tips" };
+  if (!hits.length) return { category: null, reason: "未识别出品类，跳过 category_tips", fragility: fragilityOf(null) };
   const count = {};
   for (const h of hits) count[h.cat] = (count[h.cat] || 0) + 1;
   const category = Object.entries(count).sort((a, b) => b[1] - a[1])[0][0];
-  return { category, reason: `命中品类词：${hits.filter((h) => h.cat === category).map((h) => h.w).join("、")}` };
+  return { category, reason: `命中品类词：${hits.filter((h) => h.cat === category).map((h) => h.w).join("、")}`, fragility: fragilityOf(category) };
+}
+
+/* ─────────────── 从一句话里抠出「产品主体」 ───────────────
+ * 为什么值得单独写一段、而不是 `replace` 一把梭：
+ * 主体会被拼进每一张图的 Prompt（"Subject and scene: ___"），抽脏了 14 张图全脏。
+ * 之前用一串顺序 replace，会把 "帮我给这款宠物自动喂食器做一整套主图和详情页，走痛点驱动"
+ * 抽成 "给这款宠物自动喂食器一整套和，走痛点驱动" —— 连风格指令都被当成了产品名。
+ * 现在的做法是三步：先从句里挑出「不是风格指令」的那一句 → 再切掉图类型之后的部分 → 最后剥噪声前后缀。
+ */
+
+/** 图类型 / 平台词：出现在它之后的内容都不属于产品名 */
+const IMG_TOKEN = /(白底主图|白底图|主图|详情页|A\+|信息图|场景图|氛围图|社媒图|小红书图|小红书|TikTok图|买家秀|爆炸图|包装图|平铺图|微距图|细节图|多角度图|海报|banner|图片|图(?![一-龥]))/i;
+
+/**
+ * 🔴 英文图类型词。
+ * 跨境场景里用户**大量直接写英文**（"make a product photo for wireless earbuds"），
+ * 而原来整套抽取逻辑（IMG_TOKEN / STYLE_CLAUSE / NOISE_*）**全是中文模式**：
+ * 英文指令词不在噪声表里 → 整句话被当成产品名。
+ * 这直接导致产品位写着 "make me a product photo for wireless bluetooth earbuds"。
+ */
+const IMG_TOKEN_EN = /\b(white ?background|main image|hero image|product photo|product shot|product image|lifestyle (?:photo|shot|image)|detail page|listing image|infographic|poster|banner|mockup|render|picture|image|photo|shot)\b/i;
+
+/**
+ * 🔴 英文语序陷阱："a product photo **of / for** X" —— 产品在**图类型之后**。
+ * 中文习惯是「X + 图类型」，直接沿用 `slice(0, 图类型位置)` 会把产品名整段切掉。
+ * 所以必须**先**识别 of/for 结构，取后半段当候选。
+ */
+const IMG_FOR_OF = /(?:photos?|images?|pictures?|shots?|renders?|visuals?|mockups?)\s+(?:of|for)\s+(.+)$/i;
+
+/** 风格 / 驱动 / 规格指令从句的识别词（命中即认为这句不是产品名） */
+const STYLE_CLAUSE = /(痛点|情绪|视觉|风格|调性|氛围|高级|简约|ins风|北欧|日系|复古|科技感|促销|节日|圣诞|黑五|Prime|大促|走.{0,6}驱动|驱动型|对比|偏冷|偏暖|干净|留白|主色|配色|色值|色号|色卡|色系|色调)/i;
+/**
+ * 英文风格从句。
+ * ⚠️ 刻意**不收** `tech` / `clean` 这类词 —— 它们太容易出现在正常品名里
+ * （"Tech Organizer" / "Clean Brush"），收进来会把产品名当风格句过滤掉。
+ */
+const STYLE_CLAUSE_EN = /\b(pain[- ]?point|visual|emotional|emotion|aesthetic|style|vibe|mood|premium|luxury|minimal(?:ist)?|scandinavian|nordic|japandi|vintage|retro|sale|promo|christmas|black friday|prime day|driven|moody|vibrant)\b/i;
+
+/** 噪声：反复剥到不再变化为止（`+` 让相邻噪声一次剥干净）
+ *  🔴 顺序敏感：必须先剥「给/把」再剥「我」。
+ *     否则 "给我们的硅胶婴儿餐盘" 会被 `给我` 抢先吃掉，剩成 "们的硅胶婴儿餐盘"（踩过）。
+ *     去掉裸 `给我`，改成 给→我 两轮剥，`我们的` 也就能整体剥掉。
+ */
+const NOISE_LEAD = [
+  /^(?:帮我|帮忙|请|麻烦|我想|我要|我需要|可以|能不能|可不可以|你好|你|下|然后|接着)+/,
+  /^(?:给|把|对|用|按照|按|基于|参考|针对|为)+/,
+  /^(?:这款|这个|这一款|这|一款|一个|一种|一张|这张|这种|我们的|我们|我的|我家|本款|该款|这款产品|产品|此款|此|那款|那个|我|们)+/,
+  /^(?:是|就是|为|叫做|叫|有)+/,
+  /**
+   * 🔴 刻意**不收** `拍` 与 `画`：它们太容易是品名的第一个字
+   *    （"拍立得相机" 会被剥成 "立得相机"、"画框" 会被剥成 "框" 然后判成无产品 ——
+   *    2026-12-07 真实图生图实测撞见）。这两个动词作为**句首指令**时，
+   *    后面几乎总跟量词，交给 `INLINE_CMD` / `NOISE_QUANT_TAIL` 处理即可。
+   */
+  /^(?:做|生成|设计|制作|搞|弄|写|输出|来|出|要|需要|重新|再)+/,
+];
+/**
+ * 英文前导指令词（顺序同理：先剥长短语，再剥冠词/介词）
+ * 🔴 组后必须带 `\b`：否则 "do" 会把 "dog harness" 啃成 "g harness"、
+ *    "the" 会把 "theory book" 啃成 "ory book"（踩过）。
+ */
+const NOISE_LEAD_EN = [
+  /^(?:please|pls|hey|hi|hello|can you|could you|would you|i'?d like|i would like|i want|i need|help me|give me|show me|make me|come up with|generate|create|design|draw|render|produce|build|make|do)+\b[\s,]*/i,
+  /^(?:a|an|the|some|one|of|for|about|with|on|to|in|my|our|your|its)+\b[\s,]*/i,
+  /^(?:product|item|listing|ecommerce|e-?commerce|amazon|shop|store)+\b[\s,]*/i,
+];
+/** 尾部动词（"…餐盘出一套"剥完量词后会剩个"出"） */
+const NOISE_VERB_TAIL = /(?:做|生成|设计|画|制作|搞|弄|写|输出|出|拍|来|再|重新|要|需要)+$/;
+/** 尾部营销形容词（"…做一张爆款主图" 会剩个 "爆款"） */
+const NOISE_ADJ_TAIL = /(?:爆款|爆品|热销|新款|大牌|高级感|高级|质感|大片感|大片|氛围感|简约|精品|同款|吸睛|亮眼|带感)+$/;
+/** 尾部量词短语（"…做一整套" / "…出 3 张"） */
+const NOISE_QUANT_TAIL = /(?:做|生成|设计|画|制作|搞|弄|写|输出|拍|来|再|重新)?(?:一|两|三|四|五|六|几|\d+)?(?:整|全)?(?:套|张|个|份|组|版)(?=$)/;
+/**
+ * 🔴 句子**中间**的「动词 + 量词」（不是句尾）。
+ *    实测：`给这款宠物饮水机生成一张居家客厅场景图` 截到「场景图」后，
+ *    剩 "…宠物饮水机生成一张居家客厅"，尾部规则只认句尾 → 剥不掉 → 主体被污染。
+ *    ⚠️ 动词后必须跟量词，否则会误伤 "拍立得" / "画框" 这类正常品名。
+ */
+const INLINE_CMD = /(?:生成|制作|设计|输出|画|做|拍)(?:一|两|三|四|五|六|几|\d+)?(?:整|全)?(?:套|张|个|份|组|版)/;
+/**
+ * 🔴 尾部平台/渠道词（"…做一套**亚马逊**主图"）。
+ *    没有这条时：截到「主图」之后剩下 "陶瓷咖啡杯做一套亚马逊"，
+ *    量词不在句尾 → NOISE_QUANT_TAIL 匹配不到 → 主体被抽成
+ *    "陶瓷咖啡杯做一套亚马逊"（2026-12-07 在 Agent 真跑里撞见）。
+ *    剥掉平台词之后量词回到句尾，下一轮循环自然把 "做一套" 也剥干净。
+ *    ⚠️ 只收渠道/平台名，不收"跨境/电商"这类可能是品名一部分的词。
+ */
+const NOISE_PLATFORM_TAIL = /(?:亚马逊|amazon|淘宝|天猫|京东|拼多多|独立站|listing|A\+)\s*$/i;
+/** 英文尾部收尾语 —— ⚠️ 刻意不收 set/pack/bundle：它们是正常品名（"gift set" / "3-pack"） */
+const NOISE_VERB_TAIL_EN = /(?:\b(?:for me|please|thanks|asap|right now|directly|now|images?|photos?|pictures?|shots?|renders?)\b[\s,]*)+$/i;
+const NOISE_ADJ_TAIL_EN = /(?:\b(?:premium|high[- ]end|luxury|viral|best[- ]selling|trendy|aesthetic)\b[\s,]*)+$/i;
+const NOISE_QUANT_TAIL_EN = /(?:\b(?:a|one|two|three|four|five|six|\d+)?\s?(?:full|whole|complete|entire)?\s?(?:sets?|bundles?)\b)$/i;
+const NOISE_EDGE = /^[的，,。.、:：;；!！?？\s"'“”‘’「」【】()（）]+|[的，,。.、:：;；!！?？\s"'“”‘’「」【】()（）]+$/g;
+
+/** 以「风格副词 + 风格词」开头的从句 = 纯风格指令（"走视觉驱动" / "要高级感"），不是产品名 */
+const STYLE_ONLY_LEAD = /^(?:走|要|偏|偏向|用|更|保持|按|做成)/;
+const STYLE_ONLY_LEAD_EN = /^(?:go|goes|use|used|make it|keep it|be|with a|in a|in an|using)\b/i;
+
+/**
+ * 🔴 用于「整句是否只有图类型词」的**严格版** token（去掉裸 `图`）。
+ * 裸 `图` 只该用来**截断**（"…产品图"），不能用来判空 ——
+ * 否则 "图钉"/"图书架" 这类品名会被自己的第一个字误判成无产品。
+ */
+const IMG_TOKEN_STRICT = /(白底主图|白底图|主图|详情页|A\+|信息图|场景图|氛围图|社媒图|小红书图|小红书|TikTok图|买家秀|爆炸图|包装图|平铺图|微距图|细节图|多角度图|海报|图片|banner)/i;
+
+/** 图类型前置标签（"主图：X" / "main image: X"）—— 切标签而不是整体丢弃 */
+const LABEL_ZH = /^[^：:]{0,8}(?:主图|详情页|场景图|氛围图|信息图|爆炸图|包装图|平铺图|微距图|海报)\s*[：:]\s*/;
+const LABEL_EN = /^[a-z ]{0,24}?\b(?:main image|hero image|product photo|product image|product shot|detail page|banner|poster)\b\s*[:：-]\s*/i;
+
+/** 噪声剥离 + 判定。`truncated` 表示这段是被「图类型」截断过的（残渣需额外检查） */
+function cleanCore(input, truncated) {
+  let s = String(input || "");
+  // 🔴 `orig` 是噪声剥离**之前**的原文。
+  //    纯风格句判定必须看原文 —— 尾部形容词会被 NOISE_ADJ_TAIL_EN 先剥掉，
+  //    "go premium" 剥完只剩 "go"、"make it look premium" 只剩 "it look"，就再也认不出来了（踩过）。
+  const orig = s;
+  for (let i = 0; i < 8; i++) {
+    const before = s;
+    for (const re of NOISE_LEAD) s = s.replace(re, "");
+    for (const re of NOISE_LEAD_EN) s = s.replace(re, "");
+    s = s.replace(NOISE_VERB_TAIL, "").replace(NOISE_ADJ_TAIL, "").replace(NOISE_QUANT_TAIL, "").replace(NOISE_PLATFORM_TAIL, "");
+    s = s.replace(NOISE_VERB_TAIL_EN, "").replace(NOISE_ADJ_TAIL_EN, "").replace(NOISE_QUANT_TAIL_EN, "");
+    s = s.replace(NOISE_EDGE, "").trim();
+    if (s === before) break;
+  }
+  s = s.replace(NOISE_EDGE, "").trim();
+
+  // 🔴 少于 2 个字符 = 抽取失败（"出" / "一张" 这种不是产品名）。
+  //    宁可返回空、由调用方兜底，也不要把半截垃圾拼进 14 张图的 Prompt。
+  if (s.length < 2) return "";
+
+  // 纯风格指令从句（"走视觉驱动" / "go premium"）—— 收窄判定：必须以风格副词起头 + 含风格词。
+  // 收窄是为了不误杀带风格词的品名（如"氛围灯"）。
+  // ⚠️ 用 `orig`（剥噪声前）判，不能用剥完的 `s`。
+  if (STYLE_ONLY_LEAD.test(orig) && STYLE_CLAUSE.test(orig)) return "";
+  if (STYLE_ONLY_LEAD_EN.test(orig) && STYLE_CLAUSE_EN.test(orig)) return "";
+
+  // 🔴 被图类型截过 → 再检查剩下的残渣是不是纯风格/数量词。
+  //    用来挡 "做一张促销海报 banner，走视觉驱动" 这类**根本没有产品名**的输入
+  //    （截完剩 "一张促销"，看着像主体，其实是残渣）。
+  //    只在「截过」时才判，避免误杀本身带风格词的品名（如"氛围灯"）。
+  if (truncated) {
+    const residue = s
+      .replace(/[的了和与及、，,。.\s]/g, "")
+      .replace(/(?:一|两|三|四|五|六|几|\d+)/g, "")
+      .replace(/(?:整|全|张|个|套|份|组|版)/g, "")
+      .replace(new RegExp(STYLE_CLAUSE.source.replace(/^\/|\/i$/g, ""), "gi"), "")
+      .replace(new RegExp(STYLE_CLAUSE_EN.source.replace(/^\/|\/i$/g, ""), "gi"), "");
+    if (residue.length < 2) return "";
+  }
+  return s;
+}
+
+/** 把单个从句清洗成候选主体；洗不出有意义的东西就返回 "" */
+function cleanCandidate(clause) {
+  let s = String(clause || "");
+
+  // ① 英文 of/for 语序优先：「a product photo for wireless earbuds」→ 取后半段
+  const fo = IMG_FOR_OF.exec(s);
+  if (fo) return cleanCore(fo[1], false);
+
+  // ② 🔴 整句除图类型词外别无他物（"hero image" / "主图" / "make me a product photo"）
+  //    → 这是**没有产品名**，必须在这里判掉。
+  //    否则尾部那个 "image" 会被 NOISE_VERB_TAIL_EN 当收尾语吃掉，残下 "hero" 冒充主体（踩过）。
+  const g = (re) => new RegExp(re.source, re.flags.replace("i", "") + "gi");
+  const noImg = s.replace(g(IMG_TOKEN_STRICT), " ").replace(g(IMG_TOKEN_EN), " ");
+  if (!cleanCore(noImg, false)) return "";
+
+  // ③ 「产品名 + 图类型」语序：切掉图类型之后的部分
+  const m = s.match(IMG_TOKEN) || s.match(IMG_TOKEN_EN);
+  const truncated = !!(m && m.index > 0);
+  if (truncated) s = s.slice(0, m.index);
+
+  // ③b 🔴 截断后仍夹着「动词 + 量词」时，从这里再切一刀。
+  //     实测（2026-12-07 真实图生图）："给这款宠物饮水机生成一张居家客厅场景图"
+  //     截到「场景图」后剩 "给这款宠物饮水机生成一张居家客厅"，
+  //     尾部动词规则只在**句尾**生效，中间夹着的"生成一张"剥不掉 →
+  //     主体变成 "宠物饮水机生成一张居家客厅"，被拼进每一张图的 Prompt。
+  //     ⚠️ 必须要求**动词后跟量词**：裸动词会误伤 "拍立得" / "画框" 这类正常品名。
+  const inline = INLINE_CMD.exec(s);
+  if (inline && inline.index >= 2) {
+    // 🔴 只在"切完左边还剩产品"时才切。
+    //    "给我做一张 350ml 陶瓷咖啡杯的" 里动词在**产品之前**，
+    //    一刀切下去只剩"给我"→ 主体被判成空（踩过：350ml 陶瓷咖啡杯 变成 ""）。
+    const head = cleanCore(s.slice(0, inline.index), truncated);
+    if (head) s = s.slice(0, inline.index);
+  }
+
+  // ④ 图类型在开头（"主图：X" / "main image: X"）→ 切前导标签，而不是整体丢弃
+  s = s.replace(LABEL_ZH, "").replace(LABEL_EN, "");
+
+  return cleanCore(s, truncated);
+}
+
+/**
+ * 抽出产品主体。
+ * 🔴 逐句尝试（不是只挑一句就定案）："帮我出一张白底主图，产品是无线蓝牙耳机" 里
+ *    前半句洗完是空的，必须能退到后半句。全部失败返回 ""，由调用方给占位符。
+ * 🔴 **按原句顺序试，不按长度排序**（2026-12-07 修）：中文习惯把产品名说在前面，
+ *    而"主色 #1A3A2E 与 #E8D5B7"这类从句往往更长 —— 按长度排序会让**颜色从句抢走主语**，
+ *    产品名整个消失，14 张图的 Prompt 全部丢掉产品（"陶瓷咖啡杯，主色 #1A3A2E 与 #E8D5B7"
+ *    曾抽成"主色 #1A3A2E 与 #E8D5B7"）。顺序试失败再退回长度降序，兼容"前半句是废话"的写法。
+ */
+export function extractSubject(message) {
+  const raw = String(message || "").trim();
+  if (!raw) return "";
+
+  const clauses = raw.split(/[，,。.；;！!？?\n]+/).map((s) => s.trim()).filter(Boolean);
+  const plain = clauses.filter((c) => !STYLE_CLAUSE.test(c) && !STYLE_CLAUSE_EN.test(c));
+  // 原句顺序优先；plain 全空（整句都是风格指令）时退回原句本身
+  const first = plain.length ? plain : clauses;
+  // 兜底顺序：长度降序（"前半句洗空了"这类必须能退到后面更长的从句）
+  const queue = [...first, ...[...first].sort((a, b) => b.length - a.length)];
+
+  let primary = "";
+  let primaryClause = "";
+  for (const c of queue) {
+    const got = cleanCandidate(c);
+    if (got) { primary = got; primaryClause = c; break; }
+  }
+  // 纯风格指令（"做一张促销海报，走视觉驱动"）没有产品名 → 返回空，让调用方兜底
+  if (!primary) return "";
+
+  // 🔴 颜色从句不参与"选主语"，但必须补回主体里 —— 否则用户说的"奶油色 米白 燕麦色"
+  //    整段丢失，Prompt 的色板就只能吃 Style Lock 的默认值。
+  //    判据复用 hexify（色词→hex 的同一张表），外加显式 hex，避免再维护第二份颜色表。
+  //    ⚠️ 必须先 `cleanExtra` 再判色：直接拿原句判，"帮我出一张**白**底主图"里的"白"
+  //    会被当成颜色词，把整句图类型指令补进主体（踩过）。
+  const extras = clauses
+    .filter((c) => c !== primaryClause)
+    .map((c) => cleanExtra(c))
+    .filter((c) => c && (hexify(c).applied.length > 0 || /#[0-9A-Fa-f]{6}/.test(c)))
+    .slice(0, 2);
+
+  return [primary, ...extras].join("，").slice(0, 120);
+}
+
+/** 颜色从句的清洗：切掉图类型之后的部分 + 剥前导指令词（"奶油色 米白 燕麦色 场景图" → "奶油色 米白 燕麦色"） */
+function cleanExtra(clause) {
+  let s = String(clause || "");
+  const m = s.match(IMG_TOKEN) || s.match(IMG_TOKEN_EN);
+  if (m && m.index > 0) s = s.slice(0, m.index);
+  s = s.replace(LABEL_ZH, "").replace(LABEL_EN, "");
+  for (let i = 0; i < 4; i++) {
+    const before = s;
+    for (const re of NOISE_LEAD) s = s.replace(re, "");
+    s = s.replace(NOISE_EDGE, "").trim();
+    if (s === before) break;
+  }
+  return s.trim();
+}
+
+/**
+ * 图生图的「场景描述」单一实现。
+ *
+ * 🔴 为什么必须收成一处：之前这条链在两个地方各写了一遍 ——
+ *    server.mjs 用 `String(vision.raw).slice(0, 600)`，
+ *    orchestrator 用 `vision?.analysis?.summary || extractSubject(message) || "new environment"`。
+ *    两份实现的**优先级不同**（服务端先用 raw、浏览器端先用 summary），
+ *    于是同一张参考图在服务端与浏览器端会得到不同的场景描述 —— 界面说不清差异从哪来。
+ *    现在只有这一份实现：服务端与浏览器端调用它，得到同一个结果。
+ *
+ * 优先级（先到先得）：
+ *   1. visionAnalysis.summary —— 识图模型给出的结构化场景描述，信息量最大；
+ *   2. visionRaw 截断 600 字 —— **仅在 analysis 缺失时**才用（服务端旧路径就是这个口径，
+ *      保留它才能让服务端换成调用本函数后 Prompt 不变）；
+ *   3. extractSubject(message) —— 都没有时，至少从用户自己的话里拿到产品名；
+ *   4. "new environment" —— 什么都不剩时的占位符。
+ *
+ * ⚠️ server.mjs:2032 目前仍是第二实现（`String(vision.raw).slice(0,600)`）。
+ *    本函数落地后应由服务端改为调用它 —— 本批不改 server.mjs（第二批接线）。
+ */
+export function buildImg2ImgScene({ visionRaw, visionAnalysis, message } = {}) {
+  const summary = String(visionAnalysis?.summary || "").trim();
+  if (summary) return summary;
+  // 🔴 analysis 缺失（含解析失败）时，raw 顶替 analysis 的位置 —— 不是垫底。
+  //    因为服务端聊天路径只存 raw（没有 analysis），若把 raw 排到最后，
+  //    服务端换成调用本函数后场景描述会从「识图原文」退化成「产品名」，Prompt 质量下降。
+  //    "缺失"含两种形态：字段没给，或给了但是**空对象**（上游解析失败会返回 {}）——
+  //    空对象里没有任何信息，当它不存在处理，raw 才顶得上。
+  const analysisMissing = !visionAnalysis || Object.keys(visionAnalysis).length === 0;
+  if (analysisMissing) {
+    const raw = String(visionRaw || "").trim();
+    if (raw) return raw.slice(0, 600);
+  }
+  const subject = extractSubject(message);
+  // 🆕 没有识图时，场景词往往就写在用户那句里（"…生成一张**居家客厅**场景图"）。
+  //    只退到产品名会让 Prompt 变成 "New scene and styling: 宠物饮水机" —— 那不是场景。
+  //    （2026-12-07 真实图生图实测撞见：识图 429 → 场景描述退化成产品名。）
+  const sceneWords = extractSceneWords(message, subject);
+  if (sceneWords) return sceneWords;
+  if (subject) return subject;
+  return "new environment";
+}
+
+/**
+ * 从用户原话里抠「场景词」：去掉产品名、去掉指令动词与量词、去掉图类型词，剩下的就是场景。
+ * 抠不出（剩余不足 2 字）返回空串，由调用方退到产品名。
+ *
+ * 例：`给这款宠物饮水机生成一张居家客厅场景图` → `居家客厅`
+ */
+export function extractSceneWords(message, subject = "") {
+  const raw = String(message || "").trim();
+  if (!raw) return "";
+  // 只看含图类型词的那一句；没有就退第一句
+  const clauses = raw.split(/[，,。.；;！!？?\n]+/).map((s) => s.trim()).filter(Boolean);
+  let line = clauses.find((c) => IMG_TOKEN.test(c) || IMG_TOKEN_EN.test(c)) || clauses[0] || "";
+  // 切掉图类型之后的部分
+  const m = line.match(IMG_TOKEN) || line.match(IMG_TOKEN_EN);
+  if (m && m.index > 0) line = line.slice(0, m.index);
+  // 去产品名（只去掉真正出现的那一段，不做模糊匹配）
+  if (subject) {
+    const core = String(subject).split("，")[0];
+    if (core && line.includes(core)) line = line.replace(core, " ");
+  }
+  // 去指令动词 + 量词 + 前导噪声
+  line = line.replace(INLINE_CMD, " ");
+  for (const re of NOISE_LEAD) line = line.replace(re, "");
+  line = line.replace(NOISE_QUANT_TAIL, "").replace(NOISE_VERB_TAIL, "");
+  line = line.replace(/^(?:的|在|于|放到|放在|摆到|摆在|置于|用于)+/, "").trim();
+  line = line.replace(/[的，,。.、:：;；!！?？\s]+$/g, "").trim();
+  return line.length >= 2 ? line.slice(0, 60) : "";
 }
 
 /* ───────────────────────── 铁律 1：颜色规范化 ───────────────────────── */
@@ -10959,15 +12752,9 @@ export function composePrompt({
   if (complianceNotes.length) blocks.push("Compliance note: " + complianceNotes.join(" "));
 
   // 交付前核对：文件层面的事（元数据 / 打标 / 如实性），与 Prompt 无关，所以单独走一条通道。
-  const deliveryChecklist = [];
-  if (isMain) {
-    deliveryChecklist.push(`slot 1 必须是**实物拍摄**。${AMAZON_MAIN_IMAGE.sourceTier.mainImageNoAi}`);
-  } else {
-    deliveryChecklist.push(AMAZON_MAIN_IMAGE.aiMetadata);
-  }
-  if (!isMain && peopleScenes) {
-    deliveryChecklist.push("图里出现照片级写实 AI 人像时，A+ 上传要同时勾「AI-generated」和「AI-generated people」两项披露。");
-  }
+  // 🔴 走共用函数：txt2img 与 img2img 两条路径的核对项必须一致，否则用户会以为
+  //    某条已经核过了（因为另一条路径的清单里有）。
+  const deliveryChecklist = buildDeliveryChecklist({ isMain, peopleScenes, category });
 
   return {
     prompt: blocks.join("\n"),
@@ -10995,8 +12782,136 @@ export function composePrompt({
   };
 }
 
+/**
+ * 图生图的四元组保留项。
+ * 🔴 这四项是"参考图能提供、而文字描述提供不了"的事实 —— 改写 Prompt 时
+ *    只能靠它们把产品钉住，所以任何图生图 Prompt 都必须带上。
+ */
+const IMG2IMG_BASE_PRESERVE = ["product identity", "pattern", "colors", "material"];
+
+/**
+ * 出图路径判定：**有参考图 → 图生图，否则 → 文生图**。
+ *
+ * 🔴 为什么必须收成一处（本函数是唯一实现）：
+ *    之前这条规则散在浏览器端与服务端各写一遍，两边都判错过 ——
+ *    服务端那条是"有 imageKey **且** 识图成功"才走图生图，
+ *    于是识图一失败，带参考图的请求就**静默退回文生图**：
+ *    参考图被丢掉，模型照着文字重新设计了一个产品（用户以为在改自己的图）。
+ *    识图失败只该影响**场景描述**，不该影响**走哪条路**。
+ *
+ * @param {object} p
+ * @param {object|null} p.attachment 浏览器侧附件（{ key, url, filename }）
+ * @param {string|null} p.imageKey   服务端侧的图片 key
+ * @returns {"img2img"|"txt2img"}
+ */
+export function pickImageRoute({ attachment = null, imageKey = null } = {}) {
+  return (attachment || imageKey) ? "img2img" : "txt2img";
+}
+
+/**
+ * 路由 → 组装器。调用方拿到的是**真正会执行的那个函数**，
+ * 于是"带附件必须走 composeImg2ImgPrompt"这条规则可以被机器核对到函数本身，
+ * 而不是靠"大家记得这么写"的约定。
+ *
+ * @param {"img2img"|"txt2img"} route
+ * @returns {typeof composeImg2ImgPrompt | typeof composePrompt}
+ */
+export function composerForRoute(route) {
+  return route === "img2img" ? composeImg2ImgPrompt : composePrompt;
+}
+
+/**
+ * 品类脆弱性表：这一代模型最容易翻车的品类。
+ *
+ * 🔴 为什么按品类分级而不是一刀切：服装/鞋包对**面料垂坠与人体比例**的要求，
+ *    正是当前模型最容易翻车的地方（手、比例、垂坠都靠不住）。
+ *    其他品类没有这个风险 —— 给同样的警告只会稀释注意力（狼来了）。
+ *    新增高危品类时改这一张表就够，检测与提醒都从这里读。
+ */
+export const CATEGORY_FRAGILITY = { fashion: "high" };
+
+/** 品类 → 脆弱性等级（"high" / "low"）。识别不出来的品类一律按 low 处理。 */
+export function fragilityOf(category) {
+  return CATEGORY_FRAGILITY[category] || "low";
+}
+
+/**
+ * 交付前核对项：图内中文笔画。
+ * 🔴 为什么单列一条：这一代模型写中文时缺笔/错字/结构乱是**高频**失败，
+ *    而它在成图里一眼就能看出来 —— 不列进核对清单，就等于默认它不会发生。
+ */
+const CHECK_CJK_STROKES =
+  "图内中文需放大 200% 逐字核对笔画（AI 生成的中文常缺笔、错字、结构乱，须逐字人工确认）。";
+
+/**
+ * 交付前核对项：品类脆弱性。
+ * 🔴 提醒强度按等级分档：high 时给一句明确的"必须人工核对 + 备选做法"，
+ *    low 时只留一句常规提醒 —— 每一张图都喊一遍高危，警告就等于没警告。
+ */
+export function fragilityCheck(category) {
+  return fragilityOf(category) === "high"
+    ? "⚠️ 品类脆弱性「高」（服装/鞋包）：面料垂坠与人体比例是这一代模型最容易翻车的地方，出图后必须逐张人工核对版型与比例，必要时改用平铺或挂拍。"
+    : "品类脆弱性「低」：常规品类，仍需人工核对成图与实物的细节一致性。";
+}
+
+/**
+ * 交付前核对清单（文件层面 / 成图层面，与 Prompt 无关）。
+ *
+ * 🔴 为什么抽成共用函数：txt2img 与 img2img 是两条不同的组装路径，
+ *    但"交付前要核什么"是同一件事 —— 各写一份就会漂移（某一路径漏了核对项，
+ *    用户就会以为那条已经核过了）。
+ *
+ * @param {object} p
+ * @param {boolean} p.isMain       亚马逊首图位（必须是实物拍摄，不涉及 AI 生成质量）
+ * @param {boolean} p.peopleScenes 成图含照片级写实 AI 人像
+ * @param {string|null} p.category  品类（决定脆弱性提醒的强度）
+ */
+function buildDeliveryChecklist({ isMain = false, peopleScenes = false, category = null } = {}) {
+  const list = [];
+  if (isMain) {
+    list.push(`slot 1 必须是**实物拍摄**。${AMAZON_MAIN_IMAGE.sourceTier.mainImageNoAi}`);
+    // 🔴 首图位是实物照片，模型不参与生成 → 中文笔画 / 品类脆弱性两条都是"AI 生成质量"问题，
+    //    放在这里只会让人以为首图也需要核 AI 缺陷。首图真正要核的是"如实性"，上面那条已经说了。
+    return list;
+  }
+  list.push(AMAZON_MAIN_IMAGE.aiMetadata);
+  list.push(CHECK_CJK_STROKES);
+  if (peopleScenes) {
+    list.push("图里出现照片级写实 AI 人像时，A+ 上传要同时勾「AI-generated」和「AI-generated people」两项披露。");
+  }
+  list.push(fragilityCheck(category));
+  return list;
+}
+
+/**
+ * 图生图时「参考图怎么用」的正反例对照（面向模型与用户）。
+ *
+ * 🔴 为什么放在 prompt-engine（纯函数模块）而不是 orchestrator：
+ *    这段文案是**契约**，浏览器端与服务端都要出同一份。
+ *    放在 orchestrator 里，服务端（server.mjs）将来想复用就得把浏览器模块 import 进来 ——
+ *    那是把"服务端依赖浏览器"变成常态。契约沉到纯函数层，两边各取一份，天然不会分叉。
+ *
+ * 🔴 为什么是「正反例并排」而不是只写正确做法：
+ *    模型最容易走偏的就是"参考图只是灵感"这一步。只写"要保留产品身份"，
+ *    模型仍会把它理解成"参考风格即可"。把错误推理与正确做法摆在一起，堵的是同一条推理路径。
+ */
+export const IMG2IMG_USAGE_CONTRAST = [
+  "- ❌ 用户要换场景，所以走文生图 → ✅ 场景换、主体不变：必传 imageKey，走图生图",
+  "- ❌ 参考图只是灵感来源，可以重新设计 → ✅ 参考图是产品外观的唯一依据：颜色 / 材质 / 印花不得改",
+];
+
 /** 图生图 Prompt：保留产品身份，改造场景/姿态/光线/风格 —— 不写 preserve composition */
-export function composeImg2ImgPrompt({ target, scene, styleLock, templateId = "lifestyle-scene", figure = "scene", sizeRatio = "1:1", extraNegative = [] }) {
+export function composeImg2ImgPrompt({ target, scene, styleLock, templateId = "lifestyle-scene", figure = "scene", sizeRatio = "1:1", extraNegative = [], category = null, referenceAttached = true }) {
+  // 🔴 先查模板适不适合图生图：信息图/尺寸图/多角度网格/包装这类图型，
+  //    靠"改原图"做不出来（文字与标注必须重绘、网格必须与原图逐格对齐），
+  //    硬做只会产出一张"看着像但不是那个图型"的图 —— 比直接拒掉更糟。
+  const fit = img2imgFit(templateId);
+  if (!fit.supported) {
+    return {
+      prompt: "",
+      meta: { mode: "img2img", templateId, img2imgRejected: true, reason: fit.reason },
+    };
+  }
   const spec = FIGURE_SPEC[figure] || FIGURE_SPEC.scene;
   const blocks = [];
   if (styleLock) blocks.push(styleLock);
@@ -11006,9 +12921,94 @@ export function composeImg2ImgPrompt({ target, scene, styleLock, templateId = "l
   blocks.push(`Lighting and material: soft directional light, physically accurate material response.`);
   blocks.push(negativeConstraints(templateId, extraNegative));
   blocks.push("preserving the original product identity, pattern, colors and material.");
+  // 模板额外的保留项（比例 / 版型贴合 / 部件顺序…）—— 必须同时进 Prompt 与 meta，
+  // 否则 meta 说"保留了比例"而 Prompt 根本没提，meta 就在说假话。
+  const preserved = [...new Set([...IMG2IMG_BASE_PRESERVE, ...(fit.preserve || [])])];
+  const extras = preserved.filter((p) => !IMG2IMG_BASE_PRESERVE.includes(p));
+  if (extras.length) blocks.push(`Also preserve unchanged: ${extras.join(", ")}.`);
+  // 🔴 给模型看的硬约束：模型看到"换个场景"很容易自行解释成"重新设计一个新产品"，
+  //    于是参考图被降级成"灵感参考"（参考项目用 ❌ 反例清单堵这条推理路径）。
+  //    我方是确定性编排，不需要那套清单，只需要一句不容误解的硬约束。
+  //    ⚠️ 但只有在**参考图真的随请求发出**时才写这句。上游不接受图片输入时
+  //    仍然写 "Reference image is mandatory"，就是给模型下一条它无法执行的命令
+  //    （2026-12-07 实测：智谱官方 /images/generations 只收文本，image_urls 被静默忽略）。
+  if (referenceAttached) {
+    blocks.push("Reference image is mandatory: treat it as the only source of truth for the product's appearance. Do NOT redesign, reinterpret, restyle, or invent a new product, and do NOT fall back to a text-to-image interpretation of the request.");
+  } else {
+    blocks.push("No reference image is attached: preserve the product identity described above exactly (silhouette, proportions, colors, material, and distinctive parts). Do NOT invent a different product or a different design language.");
+  }
+  const cat = category || detectCategory(target).category;
   return {
     prompt: blocks.join("\n"),
-    meta: { mode: "img2img", templateId, figure, ratio: toRatioText(sizeRatio), preserved: ["product identity", "pattern", "colors", "material"] },
+    meta: {
+      mode: "img2img",
+      templateId,
+      // 参考图是否真的随请求发出（上游能力 + 配置共同决定）。
+      // 简报与前端要据此说人话：false 时**不许**出现"已参考原图"这类表述。
+      referenceAttached: Boolean(referenceAttached),
+      figure,
+      figureLabel: spec.label,
+      productPct: spec.productPct,
+      whitespacePct: spec.whitespacePct,
+      ratio: toRatioText(sizeRatio),
+      preserved,
+      // 🔴 图生图不跑 hexify（不重写用户的话），但简报要读这些字段 ——
+      //    缺字段会让简报表格渲染成 undefined，所以这里显式给空数组而不是省略。
+      hexApplied: [],
+      hexUnrecognized: [],
+      complianceNotes: [],
+      deliveryChecklist: buildDeliveryChecklist({ isMain: false, peopleScenes: false, category: cat }),
+    },
+  };
+}
+
+/**
+ * 图生图的一次尝试（**跨端唯一实现**）。
+ *
+ * 🔴 为什么必须抽成一处：服务端与浏览器端都要回答同一串问题 ——
+ *    「这一轮匹配到的图型，能不能靠改原图做出来？不能的话怎么办？」
+ *    之前服务端写死 `templateId: "lifestyle-scene"`（于是选了信息图也拿场景图口径），
+ *    浏览器端写 `img2imgFit(m.id).supported ? m.id : "lifestyle-scene"`（偷偷换图型、不告诉用户）。
+ *    两份实现 = 两套真相，用户看到的和界面说的对不上。现在只有这一份。
+ *
+ * 🔴 契约（调用方**必须**照做，违反就是本项目最贵的一类失败）：
+ *   · rejected === true 时，`built.prompt` 是**空串**。
+ *     空 Prompt 绝不能发给上游、也绝不能塞进简报当"正常 Prompt"——
+ *     上游收到空串要么报错，要么自己编一段；简报里出现空代码块，用户会以为"图生好了"。
+ *     调用方必须改走文生图，并把 `reason` 转达给用户。
+ *   · rejected === false 时，`built.prompt` 一定非空。
+ *
+ * @param {object} p
+ * @param {string} p.templateId 当轮匹配到的模板 id（图型由它决定，不是写死的）
+ * @param {string} p.target      用户原话
+ * @param {string} p.scene       场景描述（由 buildImg2ImgScene 产出）
+ * @param {string} [p.styleLock]
+ * @param {string} [p.sizeRatio]
+ * @param {string|null} [p.category]
+ * @returns {{templateId:string, scene:string, supported:boolean, fit:object,
+ *            built:{prompt:string, meta:object}, rejected:boolean, reason:string}}
+ */
+export function composeImg2ImgAttempt({
+  templateId, target, scene, styleLock, sizeRatio = "1:1", category = null, extraNegative = [], referenceAttached = true,
+} = {}) {
+  const fit = img2imgFit(templateId);
+  // 🔴 图型跟着模板走，不写死 "scene"：
+  //    模板决定构图口径（FIGURE_SPEC），写死 scene 等于选了模板却不认模板 —— 与选型白做同义。
+  const figure = figureForTemplate(templateId);
+  const built = composeImg2ImgPrompt({
+    target, scene, styleLock, templateId, figure, sizeRatio, category, extraNegative, referenceAttached,
+  });
+  // 🔴 拒掉的判据取"或"：不只看 meta.img2imgRejected，也看 prompt 是不是空串。
+  //    少一个判据，就等于把"meta 字段改名"这种 innocuous 变更变成"空 Prompt 被当正常 Prompt 发出去"。
+  const rejected = Boolean(built?.meta?.img2imgRejected) || !built?.prompt;
+  return {
+    templateId,
+    scene,
+    supported: fit.supported,
+    fit,
+    built,
+    rejected,
+    reason: rejected ? (built?.meta?.reason || fit.reason || "该图型不能靠改原图做出来") : "",
   };
 }
 
@@ -11184,14 +13184,14 @@ export function auditPlan(plan) {
   return problems;
 }
 
-export { TEMPLATES, TEMPLATE_LIST, SIZE_BY_FIGURE, PROMPT_MAX_CHARS };
+export { TEMPLATES, TEMPLATE_LIST, SIZE_BY_FIGURE, PROMPT_MAX_CHARS, IMG2IMG_FIT, img2imgFit };
 ````
 
 #### `assets/listing.js`
 
 > Listing 规则与字段：28 条质检规则（每条带可执行的 `fix`）、关键词挖掘、草稿生成、后台字段导出、Flat File CSV、覆盖度分析（支持 `targets` 分组）、多竞品对比
 >
-> 1879 行｜113.6 KB｜sha256:0fdae1eb32
+> 1916 行｜116.1 KB｜sha256:3d6345f71d
 
 ````javascript
 /**
@@ -12885,6 +14885,28 @@ export function compareCompetitors(input, { top = 30, includeNgrams = true, minC
 }
 
 /**
+ * 「不建议用的词」的理由（单一实现）。
+ *
+ * 🔴 为什么要有这一栏：覆盖度分析原来只说「哪些词我没覆盖」（gaps），
+ *    从不说「哪些词**别用**」。于是用户会把候选词库里**所有**词都往文案里塞 ——
+ *    而后台词额度 250 字节是**硬上限**，塞满之后就没法再优化了。
+ *    工具必须把「不值得占位的词」也标出来，否则"省额度"这件事只能靠用户自己猜。
+ *
+ * 🔴 理由文案直接复用现有 `action` 的口径（不另造一套说法）：
+ *    同一件事有两个说法，用户会以为这是两件事。
+ *
+ * @param {{score?:number, hit?:object, priority?:number, action?:string}} row
+ * @returns {string}
+ */
+export function notRecommendedReason(row) {
+  const hit = row?.hit || {};
+  const visible = Boolean(hit.title || hit.bullets || hit.description);
+  if (Number(row?.score) === 0) return "候选中未使用，优先级最低";
+  if (!visible) return "只在后台词里，权重最低";
+  return "已在可见文案出现，重复埋词不增加索引权重";
+}
+
+/**
  * 关键词覆盖度分析：我的 listing 覆盖了哪些词、漏了哪些、哪些只在后台。
  *
  * @param {object} listing  { title, bullets, searchTerms, description }
@@ -12896,14 +14918,19 @@ export function compareCompetitors(input, { top = 30, includeNgrams = true, minC
  *   - targetsFrom    可选："user" | "vault"，声明候选词来源（触发词库闭环扩展）
  *   - targets        可选：[{ term, from, rootCount, groups }]，结构化词库目标词
  *
- * @returns {{rows, total, covered, coveragePct, gaps, weak, unused, note, source}}
+ * @returns {{rows, total, covered, coveragePct, gaps, weak, unused, notRecommended, note, source}}
  *   传入 targetsFrom / targets 时**额外**返回：
  *   { gapsDetail:[{term,from,rootCount,groups,missingIn}], coverageUser, coverageVault, vault:{ok,reason} }。
  *
  * 🔴 诚实边界：这是**文本覆盖**判定，只回答"这个词有没有出现在我的文案里"。
  *    它**不是**搜索排名、不是搜索量、不代表排名会上升。
- * 🔴 向后兼容：不传 targetsFrom / targets 时，返回对象与改动前**逐字段深相等**；
- *    gaps 始终是字符串数组，不因词库扩展而变形。
+ * 🔴 向后兼容：不传 targetsFrom / targets 时，返回对象的**原有 13 个字段逐字段深相等**
+ *    （第 14 个字段 `notRecommended` 是本批**新增**的并列字段，见下）；gaps 始终是字符串数组。
+ *
+ * 🔴 `unused` 与 `notRecommended` 的分工（两者并存，不是替换）：
+ *    `unused` = "候选词里我一个字都没提"（**字符串数组**，前端与 MCP 依赖它，形状不许变）；
+ *    `notRecommended` = "这个词**不值得**往文案里放"，带权重与理由（**对象数组**）。
+ *    真缺口（竞品在打、我完全没有）**不在** notRecommended 里 —— 那些是要**用**的。
  */
 export function analyzeCoverage(listing = {}, opts = {}) {
   const { title = "", bullets = [], searchTerms = "", description = "" } = listing;
@@ -13004,10 +15031,20 @@ export function analyzeCoverage(listing = {}, opts = {}) {
     weak: sorted.filter((r) => r.priority === 2).map((r) => r.term),
     /** 候选词里我完全没用到的 */
     unused: sorted.filter((r) => r.priority === 3 && r.score === 0).map((r) => r.term),
+    /** 🔴 C5 路径②：候选词里**不建议用**的那些（带权重与理由）。
+     *  · `unused` 回答"我没提这个词"，这里回答"这个词**不值得**往文案里放"。
+     *  · 真缺口（竞品已打、我完全没有）**排除在外** —— 那些是要**用**的，
+     *    把它们列进"不建议用"会直接误导（用户会照着不埋真正的核心词）。
+     *  · `weight` 用该词命中字段的 FIELD_WEIGHT 求和（就是现成的 score）——
+     *    **不新造权重表**：另造一张表就会出现两个口径的数字，用户对不上账。
+     *  · `reason` 复用现有 action 的口径，见 notRecommendedReason。 */
+    notRecommended: sorted
+      .filter((r) => r.priority !== 1)
+      .map((r) => ({ term: r.term, weight: r.score, reason: notRecommendedReason(r) })),
     competitorProvided: Boolean(mined),
     competitorNames: compList.map((c) => c.name),
     minedCount: minedTerms.length,
-    note: "这是**文本覆盖**判定 —— 只回答「这个词有没有出现在我的文案里」。它不是搜索排名、不是搜索量，覆盖上去也不代表排名会上升；它只用来避免「竞品在打的核心词我一个字都没提」这类低级漏失。⚠️ 从竞品语料挖出的短语里混有 n-gram 噪声（例如「dogs reduces」这种跨词片段），所以它们单列在 minedGaps，只当线索看。",
+    note: "这是**文本覆盖**判定 —— 只回答「这个词有没有出现在我的文案里」。它不是搜索排名、不是搜索量，覆盖上去也不代表排名会上升；它只用来避免「竞品在打的核心词我一个字都没提」这类低级漏失。⚠️ 从竞品语料挖出的短语里混有 n-gram 噪声（例如「dogs reduces」这种跨词片段），所以它们单列在 minedGaps，只当线索看。不建议使用的词也列出来，并带权重与理由。",
     source: `字段权重 ${FIELD_WEIGHT.title}/${FIELD_WEIGHT.bullets}/${FIELD_WEIGHT.description}/${FIELD_WEIGHT.searchTerms}（标题/五点/描述/后台词）是**行业通行做法**，不是亚马逊官方明文。`,
   };
 
@@ -13703,7 +15740,7 @@ export function analyzeReviews(reviews, opts = {}) {
 
 > 成图体检（纯像素，Canvas 原生）：背景是否接近纯白、商品占比 ≥85%、最长边分档、透明通道、文字线索；不做 OCR、不判 Logo
 >
-> 307 行｜12.6 KB｜sha256:f17b94c8e7
+> 406 行｜17.7 KB｜sha256:9f185fe669
 
 ````javascript
 /**
@@ -14012,6 +16049,105 @@ export async function auditImageBlob(blob, opts = {}) {
     if (typeof bmp.close === "function") bmp.close();
   }
   return combineAudit(auditPixels({ width: w, height: h, data }, { sourceWidth: srcW, sourceHeight: srcH }), metaChecks);
+}
+
+/* ───────────────── 成图后处理：判断层（Node / 浏览器共用） ─────────────────
+ * 🔴 像素判断只允许在这一份文件里。Python 脚本 tools/postprocess_image.py
+ *    只执行这里拍板的 action，不自己"看着办"，服务端也不再写第二套阈值。
+ */
+
+export const FIX_RULES = {
+  /** 右下角水印区（比例坐标）：智谱 GLM-Image 的「AI生成」灰底白字落在这里 */
+  watermark: { x: 0.75, y: 0.86, grayMin: 120, grayMax: 200, spread: 10, ratio: 0.08 },
+  /** 整片浅灰/近白背景：可以整体铺白，不必走抠图服务 */
+  globalBg: { min: 190, spread: 25 },
+};
+
+const clampIndex = (v, max) => Math.min(max - 1, Math.max(0, Math.round(v)));
+
+/** 取 8 个采样点（与 auditPixels 同一套点），返回 RGBA。 */
+function sampleRGBA(img) {
+  const w = Number(img && img.width) || 0;
+  const h = Number(img && img.height) || 0;
+  const data = img && img.data;
+  if (!w || !h || !data || data.length < w * h * 4) return [];
+  return samplePoints(w, h).map((p) => {
+    const o = p.offset;
+    return { label: p.label, r: data[o], g: data[o + 1], b: data[o + 2] };
+  });
+}
+
+/**
+ * 背景处理动作：**只判断，不改图**。
+ *   none          已经是纯白，只需统一构图
+ *   whiten-global 整片浅灰/近白且中性色 → 铺白（不会把白色商品一并抹掉，连通性由 Python 端保证）
+ *   whiten-local  部分采样点已近白 → 局部铺白
+ *   review        背景复杂，必须走抠图或人工，不许静默出"可直用"
+ */
+export function classifyBackground(img) {
+  const samples = sampleRGBA(img);
+  if (!samples.length) return { action: "review", reason: "像素数据不完整，无法判断背景", samples: 0 };
+  const near = samples.filter((s) => isNearWhite(s.r, s.g, s.b)).length;
+  const allLight = samples.every((s) => Math.min(s.r, s.g, s.b) >= FIX_RULES.globalBg.min);
+  const allNeutral = samples.every((s) => Math.max(s.r, s.g, s.b) - Math.min(s.r, s.g, s.b) <= FIX_RULES.globalBg.spread);
+  if (near === samples.length) return { action: "none", reason: "8/8 采样点接近纯白", samples: near };
+  if (allLight && allNeutral) {
+    return { action: "whiten-global", reason: `整片浅灰/中性背景（最暗 ${Math.min(...samples.map((s) => Math.min(s.r, s.g, s.b)))}）`, samples: near };
+  }
+  if (near >= Math.ceil(samples.length / 2)) {
+    return { action: "whiten-local", reason: `${near}/${samples.length} 采样点近白，按局部背景铺白`, samples: near };
+  }
+  return { action: "review", reason: `背景采样 ${near}/${samples.length} 近白，且不是中性浅灰；需抠图或人工`, samples: near };
+}
+
+/**
+ * 水印线索：右下角大块"中性灰底 + 白字"（智谱默认水印形状）。
+ * 🔴 只报告 suspect，不擦除、不润色 —— 去水印要走服务商的免责声明流程。
+ * 误判方向是保守的：灰底商品落在右下角也会被标出，结果只是进人工复核，不会误放行。
+ */
+export function detectWatermarkSuspect(img) {
+  const w = Number(img && img.width) || 0;
+  const h = Number(img && img.height) || 0;
+  const data = img && img.data;
+  const rule = FIX_RULES.watermark;
+  if (!w || !h || !data || data.length < w * h * 4) {
+    return { suspect: false, ratio: 0, reason: "像素不足，未判水印", region: null };
+  }
+  const x0 = clampIndex(w * rule.x, w);
+  const y0 = clampIndex(h * rule.y, h);
+  let gray = 0;
+  let total = 0;
+  for (let y = y0; y < h; y += 1) {
+    for (let x = x0; x < w; x += 1) {
+      const o = (y * w + x) * 4;
+      const mn = Math.min(data[o], data[o + 1], data[o + 2]);
+      const mx = Math.max(data[o], data[o + 1], data[o + 2]);
+      if (mn >= rule.grayMin && mx <= rule.grayMax && mx - mn <= rule.spread) gray += 1;
+      total += 1;
+    }
+  }
+  const ratio = total ? gray / total : 0;
+  return {
+    suspect: ratio >= rule.ratio,
+    ratio: round(ratio * 100, 2),
+    reason: ratio >= rule.ratio
+      ? `右下 ${Math.round((1 - rule.x) * 100)}%×${Math.round((1 - rule.y) * 100)}% 区域中性灰占 ${round(ratio * 100, 2)}%（阈值 ${rule.ratio * 100}%）`
+      : "右下角未见大块中性灰水印底",
+    region: [x0, y0, w, h],
+  };
+}
+
+/** 把体检结论、背景动作、水印线索合成"能不能直接用"的最终判定。 */
+export function decidePostprocess({ audit, bg, watermark, actionAvailable = true } = {}) {
+  const reasons = [];
+  if (!audit || audit.error) reasons.push("成图体检失败");
+  if (bg && bg.action === "review") reasons.push(`背景需抠图：${bg.reason}`);
+  if (!actionAvailable && bg && bg.action !== "none") reasons.push("后处理脚本不可用");
+  if (watermark && watermark.suspect) reasons.push(`水印未处理：${watermark.reason}`);
+  const checkFail = (audit && audit.checks || []).filter((c) => c.status === "fail").map((c) => `${c.label}：${c.value}`);
+  reasons.push(...checkFail);
+  const hints = (audit && audit.checks || []).filter((c) => c.status === "hint" || c.status === "warn").map((c) => `${c.label}：${c.value}`);
+  return { ready: reasons.length === 0, reasons, hints };
 }
 ````
 
@@ -15134,7 +17270,7 @@ export function parseCsv(text, cols) {
 
 > Rufus / Alexa 信息架构检查引擎：5 组规则，结论只由 `summary.conclusion` 一处产出
 >
-> 364 行｜17.6 KB｜sha256:08e7865019
+> 366 行｜18.6 KB｜sha256:d1b97bd8b2
 
 ````javascript
 /**
@@ -15451,21 +17587,22 @@ function summarize(results) {
     b.miss = b.hit;                 // 未覆盖
   }
   const hitP = hit.filter((r) => r.level === "P").length;
-  const checked = results.length - results.filter((r) => r.status === "跳过").length;
+  const skipped = results.filter((r) => r.status === "跳过").length;
+  const errored = results.filter((r) => r.status === "异常").length;
+  const checked = results.length - skipped - errored;
+  /* 🔴 未判定条数必须进结论（2026-12-07 修，口径与 listing.js 一字不差）：
+   * 缺陷形态是「7 条里 6 条跳过、只判了 1 条，结论照样写全部通过」—— 系统在说假话。 */
+  const unjudged = skipped + errored;
+  const tail = unjudged ? `（另有 ${unjudged} 条未判定：跳过 ${skipped}${errored ? ` / 异常 ${errored}` : ""}，不计入通过）` : "";
+  const verdict = hitP ? "存在硬规则命中，发布前必须修改"
+    : hit.length ? "硬规则全过，软规则有可优化项"
+      : checked === 0 ? "无可检查项：全部跳过（请先填文案，或选择产品类型）"
+        : unjudged ? `已判定的 ${checked} 条全部通过` : "全部通过";
   return {
-    total: results.length,
-    hit: hit.length,
-    hitP,
+    total: results.length, hit: hit.length, hitP,
     hitC: hit.filter((r) => r.level === "C").length,
-    skipped: results.filter((r) => r.status === "跳过").length,
-    byGroup,
-    conclusion: hitP
-      ? "存在硬规则命中，发布前必须修改"
-      : hit.length
-        ? "硬规则全过，软规则有可优化项"
-        : checked === 0
-          ? "无可检查项：全部跳过（请先填文案，或选择产品类型）"
-          : "全部通过",
+    skipped, errored, checked, byGroup,
+    conclusion: verdict + tail,
   };
 }
 
@@ -15483,7 +17620,8 @@ export function lintRufus(listing = {}, ctx = {}) {
       try {
         out = r.test(listing, ctx) || {};
       } catch (e) {
-        out = { status: "跳过", detail: `规则执行异常：${e.message}` };
+        // 🔴 规则崩了 = 这条**没判出来**，不许混进「跳过」（跳过是"前提不足"，异常是"工具自己坏了"）。
+        out = { status: "异常", detail: `规则执行异常：${e.message}` };
       }
     }
     const status = out.status || (out.hit ? "命中" : "通过");
@@ -17791,7 +19929,7 @@ function toISO(d) {
 
 > 词库快照的**只读**落盘层（Node 专用）：没有写函数 —— MCP 与服务拿不到写入口，靠的是一个不存在的函数，不是自觉。另管站点文件路径与同日重跑不覆盖的历史序号
 >
-> 200 行｜9.4 KB｜sha256:7d1638cc77
+> 225 行｜10.6 KB｜sha256:f39b93d225
 
 ````javascript
 /**
@@ -17993,6 +20131,31 @@ export function nextHistoryPath(env = process.env, site = null, date = new Date(
     if (!existsSync(p)) return p;
   }
   return join(dir, `${day}-99.json`);
+}
+
+/**
+ * 历史摘要里的**采集成本字段**（C8：预算初值 / 已用 / 本轮耗时）。
+ *
+ * 🔴 为什么要有这个读侧函数：采集器现在往 history 摘要里多写三个顶层标量，
+ *    但**现存的历史文件里没有这三个字段**（那是 2026-12-07 之前写的）。
+ *    读侧必须显式处理「字段不存在」这一形态：
+ *      · 缺字段 → **null**（明确「这份记录里没有这个数」）
+ *      · 有字段 → 原样给数字
+ *    🔴 **零迁移、零回填**：绝不为了迁就新代码去改旧历史文件 ——
+ *       改旧文件等于「为了迁就新代码去改旧事实」，那是另一种说谎。
+ *       所以这里只做**读时归一化**，落盘历史一个字节都不动。
+ *
+ * @param {object} hist 一份 history 摘要的解析结果
+ * @returns {{budgetPlanned: number|null, budgetUsed: number|null, elapsedMs: number|null}}
+ */
+export function historyCostFields(hist) {
+  const h = hist && typeof hist === "object" ? hist : {};
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return {
+    budgetPlanned: num(h.budgetPlanned),
+    budgetUsed: num(h.budgetUsed),
+    elapsedMs: num(h.elapsedMs),
+  };
 }
 ````
 
@@ -18404,7 +20567,7 @@ export const TERM_FIELDS = { TERM_KEYS, VOL_KEYS, RANK_KEYS, ASIN_KEYS };
 
 > 竞品关键词内核（零网络）：词表 + 1–3 gram 切词 + 权重模型 + 类目识别
 >
-> 359 行｜20.0 KB｜sha256:596c61bb8f
+> 378 行｜21.3 KB｜sha256:ea2eabc021
 
 ````javascript
 /**
@@ -18754,17 +20917,36 @@ export function detectCatSlug(q) {
 
 /**
  * 按建议分档把关键词排成几组，供提示词组装使用。
- * @returns {{must:string[], mid:string[], tail:string[], backend:string[]}}
+ *
+ * 🔴 第五桶 `avoid`（C5 路径③）：原来 `else backend.push(r.term)` 把**三种不同语义**
+ *    混进一个桶 ——
+ *      '放五点/后台词'（值得放）、'差异化长尾，可放后台词'（可以放）、
+ *      '低优先，可不加'（**明确不建议放**）。
+ *    混在一起的直接后果：后台词额度 250 字节是**硬上限**，
+ *    而"低优先，可不加"的词照样被塞进去，把真正该放的词挤出去。
+ *    拆出独立一桶之后，"我建议不用哪些词"有了明确落点。
+ *
+ * 🔴 向后兼容：原 4 个键 `must` / `mid` / `tail` / `backend` 的**键名与结构不变**；
+ *    只是把 '低优先，可不加' 从 `backend` **移出**（它本来就不属于"建议放后台词"）。
+ *    已核对：`assets/app.js` 与 `mcp/server.mjs` **都没有**消费 `groupByAdvice` 的
+ *    `backend` 桶（该函数目前只有本文件内的定义，没有调用方），所以这次语义修正
+ *    不会影响任何现有调用方，也不需要保留旧内容当兼容层。
+ *
+ * 🔴 `advice` 的**取值集合不变**（不新增/不改写中文文案）—— 那是既有契约，
+ *    这里只做分桶，不改生产端。
+ *
+ * @returns {{must:string[], mid:string[], tail:string[], backend:string[], avoid:string[]}}
  */
 export function groupByAdvice(rows) {
-  const must = [], mid = [], tail = [], backend = [];
+  const must = [], mid = [], tail = [], backend = [], avoid = [];
   for (const r of rows || []) {
     if (r.advice === '必埋标题前段') must.push(r.term);
     else if (r.advice === '放标题中后段') mid.push(r.term);
     else if (r.advice === '标题或五点，作补充') tail.push(r.term);
+    else if (r.advice === '低优先，可不加') avoid.push(r.term);
     else backend.push(r.term);
   }
-  return { must, mid, tail, backend };
+  return { must, mid, tail, backend, avoid };
 }
 ````
 
@@ -23382,7 +25564,7 @@ export const KEYWORD_INDEX = (() => {
 
 > 全站样式：颜色变量、布局、卡片、聊天流、图片墙与响应式
 >
-> 887 行｜46.8 KB｜sha256:24ce9da698
+> 959 行｜52.2 KB｜sha256:cbab370ed5
 
 ````css
 /*
@@ -23566,6 +25748,13 @@ p.sub { margin: 0 0 18px; font-size: var(--fs-md); color: var(--slate-500); line
   background: var(--red-50); border: 1px solid var(--red-200);
   font-size: 12.5px; color: var(--red-700); white-space: pre-wrap;
 }
+/* 降级提示（流程跑完了，但有一环没跑成，例如没配 Key → Prompt 出了、图没出）。
+   🔴 刻意用中性 slate 而不是红色：红色 = "整轮失败"，会让用户把已经拿到的 Prompt 一起丢掉。 */
+.bubble-degraded {
+  max-width: 92%; padding: 9px 13px; border-radius: 8px;
+  background: var(--slate-50); border: 1px solid var(--slate-200);
+  font-size: 12.5px; color: var(--slate-700); white-space: pre-wrap;
+}
 .tdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
 .tdot.run { background: var(--amber-500); animation: pulse 1.3s infinite; }
 .tdot.ok { background: var(--green-500); }
@@ -23586,6 +25775,21 @@ p.sub { margin: 0 0 18px; font-size: var(--fs-md); color: var(--slate-500); line
 
 .composer { padding: 14px 24px; background: #fff; border-top: 1px solid var(--slate-200); }
 .composer-inner { max-width: 860px; margin: 0 auto; }
+
+/* 创作台：左对话 / 右模板面板。
+   🔴 面板是"同一次任务里的参考"，不是第二个窗口 —— 所以不占导航，也不离开输入框。 */
+.chat-split { flex: 1; display: flex; min-height: 0; position: relative; }
+.chat-col { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.tpl-side { flex: 0 0 320px; width: 320px; display: flex; flex-direction: column; min-height: 0;
+  border-left: 1px solid var(--slate-200); background: #fff; }
+.tpl-side[hidden] { display: none; }
+.tpl-side-head { flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
+  padding: 10px 12px; border-bottom: 1px solid var(--slate-200); }
+.tpl-side-head b { font-size: 13px; color: var(--slate-900); }
+.tpl-side-head .btn { margin-left: auto; }
+.tpl-side-body { flex: 1 1 auto; overflow-y: auto; padding: 12px; min-height: 0; }
+.tpl-side-body > .card { margin-top: 10px; }
+.tpl-side .grid.c3 { grid-template-columns: 1fr; }
 
 .attach {
   display: flex; align-items: center; gap: 12px; padding: 8px 12px; margin-bottom: 9px;
@@ -23659,6 +25863,17 @@ button.btn.sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
  * 左「输入」右「产出」，而不是把两组卡各自并排。
  * 之前 ①② 并排、④⑤ 并排，同一层里混着两种性质的东西，视线要来回横跳。
  */
+/* ── Listing 工作模式（视图内子状态，不是新视图） ──
+ * 素材 / 文案 / 进阶三条路径互斥显示：少滚动、少在一屏里混两类操作。 */
+.mode-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; padding: 4px; background: var(--slate-50); border: 1px solid var(--slate-200); border-radius: 10px; width: fit-content; }
+.mode-tabs button { border: 0; background: transparent; color: var(--slate-600); font-size: 12.5px; padding: 6px 14px; border-radius: 7px; cursor: pointer; }
+.mode-tabs button.on { background: #fff; color: var(--purple-700, #7c3aed); font-weight: 600; box-shadow: 0 1px 3px rgba(15, 23, 42, .08); }
+[data-workmode="src"] .workbench { grid-template-columns: 1fr; }
+[data-workmode="src"] #cardEdit, [data-workmode="src"] #scoreCard, [data-workmode="src"] .drawers > details:not(#drawerCp) { display: none; }
+[data-workmode="edit"] .workbench { grid-template-columns: 1fr; }
+[data-workmode="edit"] #srcDrawer, [data-workmode="edit"] .workbench > .wb-col:first-child, [data-workmode="edit"] .drawers { display: none; }
+[data-workmode="tools"] #srcDrawer, [data-workmode="tools"] .workbench, [data-workmode="tools"] #drawerCp { display: none; }
+
 .workbench { display: grid; grid-template-columns: minmax(300px, 380px) minmax(340px, 1fr); gap: 16px; align-items: start; }
 .wb-col { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 
@@ -23980,10 +26195,15 @@ label.f span.selui { display: block; margin: 0; font-size: inherit; font-weight:
    要"看得见才能管得住"：只给文件名列表，用户就得逐个点开确认哪张是废图。 */
 .pane-wide { max-width: 1400px; width: 100%; margin: 0 auto; }
 .lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(186px, 1fr)); gap: 12px; margin-top: 14px; }
+/* 我的产出：两个 tab 只切换面板，不重建 DOM（图片/记录各自的渲染函数原样复用）。 */
+.apane[hidden] { display: none; }
 .lib-card { border: 1px solid var(--slate-200); border-radius: 10px; overflow: hidden; background: #fff; display: flex; flex-direction: column; }
 .lib-card img { width: 100%; aspect-ratio: 1 / 1; object-fit: contain; background: var(--slate-50); display: block; border-bottom: 1px solid var(--slate-200); }
 .lib-card .m { padding: 8px 9px; font-size: 11px; color: var(--slate-600); display: flex; flex-direction: column; gap: 3px; }
 .lib-card .m code { font-family: var(--mono); color: var(--slate-700); overflow-wrap: anywhere; }
+.lib-status { align-self: flex-start; font-size: 10px; font-weight: 600; padding: 1px 7px; border-radius: 999px; }
+.lib-status.ok { background: #ecfdf5; color: #047857; }
+.lib-status.warn { background: #fffbeb; color: #b45309; }
 .lib-card .b { margin-top: auto; padding: 0 9px 9px; display: flex; gap: 6px; }
 /*
  * 🔴 空态必须跨满整行。
@@ -24055,6 +26275,11 @@ label.f span.selui { display: block; margin: 0; font-size: inherit; font-weight:
  */
 
 /* 窄屏一：只收窄，不减信息 */
+@media (max-width: 1100px) {
+  /* 模板面板改成浮层：320px 在 1024 宽里会把对话区挤到放不下一句完整描述。 */
+  .tpl-side { position: absolute; top: 0; right: 0; bottom: 0; z-index: 8;
+    width: min(320px, 86vw); box-shadow: -10px 0 28px rgba(15, 23, 42, 0.14); }
+}
 @media (max-width: 980px) {
   .sidebar { width: 200px; flex-basis: 200px; }
   .pane-scroll { padding: 18px 18px; }
@@ -24272,6 +26497,35 @@ label.f span.selui { display: block; margin: 0; font-size: inherit; font-weight:
 .rule .body .rule-ref[open] > summary::before { content: "▾ "; }
 .rule .body .rule-ref > summary:hover { color: var(--slate-600); }
 .rule .body .rule-ref[open] > summary { margin-bottom: 2px; }
+
+/* ── Agent 轨迹（设置页里的一张卡，不新增视图）──────────────────────
+   为什么自己画而不复用 <pre>：轨迹是"每步一行 + 状态 + 耗时"的结构化信息，
+   塞进一段等宽文本里，用户得自己对齐着看，失败那一步也会被淹掉。 */
+.agentsteps { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.agentsteps:empty { display: none; }
+.agentstep { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; line-height: 1.5;
+  padding: 6px 9px; border: 1px solid var(--slate-200); border-radius: 8px; background: var(--white, #fff); }
+.agentstep .st { flex: 0 0 52px; font-weight: 600; color: var(--slate-500); }
+.agentstep .nm { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.agentstep .ms { flex: 0 0 auto; color: var(--slate-500); font-variant-numeric: tabular-nums; }
+.agentstep.ok { border-color: var(--green-700, #0a7f43); }
+.agentstep.ok .st { color: var(--green-700, #0a7f43); }
+.agentstep.bad { border-color: var(--red-700, #b42318); }
+.agentstep.bad .st { color: var(--red-700, #b42318); }
+.agentstep.warn { border-color: var(--amber-800, #b54708); }
+.agentstep.warn .st { color: var(--amber-800, #b54708); }
+.agentstep .why { color: var(--slate-500); }
+.agentstep .why::before { content: " · "; }
+.agentask { margin-top: 8px; padding: 10px; border: 1px dashed var(--amber-800, #b54708); border-radius: 8px; }
+.agentask p { margin: 0 0 8px; font-size: 13px; }
+/* 最近运行：一行一条，目标文本可截断 —— 这是"发生过什么"的索引，不是日志阅读器。 */
+.agenthist { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; }
+.agenthist:empty { display: none; }
+.agenthist-row { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--slate-500); }
+.agenthist-row .t { flex: 0 0 78px; font-variant-numeric: tabular-nums; }
+.agenthist-row .g { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agenthist-row .s { flex: 0 0 auto; color: var(--red-700, #b42318); }
+.agenthist-row .s.ok { color: var(--green-700, #0a7f43); }
 ````
 
 #### `assets/selftest-browser.html`
@@ -24501,13 +26755,2317 @@ window.__SMOKE_DONE__ = true;
 
 ---
 
-### 4.3 tools/
+### 4.3 agent/
+
+#### `agent/index.mjs`
+
+> 唯一出口：只导出 `registry`（不导出工具实现）与纯函数，避免调用方绕过注册表直接跑工具
+>
+> 21 行｜1.2 KB｜sha256:9b96b5511d
+
+````javascript
+/**
+ * Agent 层入口：把工具表装配成一个注册表实例。
+ *
+ * 🔴 只暴露 `registry` 与 `compactToolList`，不直接导出 TOOLS 数组。
+ *    原因：绕过 registry 直接调 `tool.run()` 会跳过白名单、参数校验、信封包装与计时，
+ *    等于把三层保护一次性拆掉。要调工具，只有 `registry.invoke()` 一条路。
+ */
+
+import { createRegistry, compactToolList } from "./registry.mjs";
+import { TOOLS } from "./tools.mjs";
+
+export const registry = createRegistry(TOOLS);
+export { compactToolList };
+export { EQUIV, EQUIV_CLASSES, validateArgs, describeLimits } from "./registry.mjs";
+export { PROMPT_VERSION, buildPlannerPrompt, extractJSON, validatePlan, planByRules, plan, planFailEnvelope } from "./planner.mjs";
+export { runPlan, resolveRef, bindArgs, MAX_RETRY, MAX_DEGRADE_TRIES } from "./executor.mjs";
+export { critique, buildRubric, CAUSE, MAX_FIX_OPS } from "./critic.mjs";
+export { createMemory, createMemoryCore, LIMITS } from "./memory.mjs";
+export { runAgent, MAX_REPLAN } from "./loop.mjs";
+export { createRunLog } from "./runlog.mjs";
+export { ERR, okEnvelope, failEnvelope, checkEnvelope } from "./envelope.mjs";
+````
+
+#### `agent/envelope.mjs`
+
+> 统一信封：`{ok,data,evidence,confidence,cost_ms,equiv_class,handle,error}`；置信度越界返回 `null`（不夹取、不猜 0.8），证据只认带 `source` 的条目
+>
+> 121 行｜4.8 KB｜sha256:7882c18cd1
+
+````javascript
+/**
+ * 统一信封（Agent 层与所有工具的唯一边界）。
+ *
+ * 为什么要有它：
+ *   没有信封时，每个工具各返回一种形状 —— 有的 `{ok, result}`、有的直接返回数组、
+ *   有的抛异常。于是 Planner 要写 N 个分支去猜，Critic 没法统一判断"这条结论有没有证据"，
+ *   trace 也没法统一记字段。信封的作用是把"每个工具一种格式"收敛成"一种格式 × N 个工具"。
+ *
+ * 🔴 铁律：
+ *   1. `cost_ms` 由 registry 计时后写入，**不许工具自己填** —— 自己填的耗时是自述，不是测量。
+ *   2. `confidence` 只在工具真的算得出来时给；算不出来给 `null`，不许给 0.8 这种"看起来合理"的数。
+ *   3. `evidence` 必须是**结构化引用**（rule + source + level），不是一句自然语言解释。
+ *      Critic 要能拿它去比对规则表，字符串解释做不到这一点。
+ *   4. 失败时 `data` 为 null，`error` 必填；成功时 `error` 为 null。二者互斥，不许同时有值。
+ */
+
+/** 四类错误码：与 trace 的失败归因一一对应，不许再发明第五类。 */
+export const ERR = Object.freeze({
+  /** 工具内部报错（解析失败、文件不存在、上游 5xx） */
+  TOOL: "tool_error",
+  /** 参数不合法（缺必填、类型错、超范围） */
+  ARG: "arg_error",
+  /** 被规则拦下（合规红线、权限、写操作未确认） */
+  RULE: "rule_blocked",
+  /** 模型或网络超时 */
+  TIMEOUT: "model_timeout",
+  /** 工具不在白名单（只有 registry 会产出这一种） */
+  NOT_FOUND: "tool_not_found",
+});
+
+export const ERROR_CODES = Object.freeze(Object.values(ERR));
+
+/**
+ * 成功信封。
+ * @param {unknown} data
+ * @param {{evidence?: Array, confidence?: number|null, equiv_class?: string, handle?: string}} extra
+ */
+export function okEnvelope(data, extra = {}) {
+  return {
+    ok: true,
+    data: data === undefined ? null : data,
+    evidence: Array.isArray(extra.evidence) ? extra.evidence : [],
+    confidence: normalizeConfidence(extra.confidence),
+    cost_ms: 0,                       // 由 registry 覆盖
+    equiv_class: extra.equiv_class || "",
+    handle: extra.handle || null,
+    error: null,
+  };
+}
+
+/**
+ * 失败信封。
+ * @param {string} code ERR 里的值
+ * @param {string} message 给人看的
+ * @param {string} [hint] 给模型看的下一步（SWE-agent 的 ACI 思路：错误要可操作）
+ */
+export function failEnvelope(code, message, hint = "") {
+  return {
+    ok: false,
+    data: null,
+    evidence: [],
+    confidence: null,
+    cost_ms: 0,
+    equiv_class: "",
+    handle: null,
+    error: { code, message, ...(hint ? { hint } : {}) },
+  };
+}
+
+/** 0–1 之外的一律当"没算出来"，不夹取 —— 夹取会把脏数据洗成看起来合法的值。 */
+export function normalizeConfidence(v) {
+  if (v === null || v === undefined) return null;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0 || n > 1) return null;
+  return Math.round(n * 1000) / 1000;
+}
+
+/**
+ * 信封自检：返回问题列表，空数组 = 合格。
+ * 用途有两个：registry 出包前跑一遍；selftest 用它证明"没有工具能绕过信封"。
+ */
+export function checkEnvelope(env) {
+  const bad = [];
+  if (!env || typeof env !== "object") return ["信封不是对象"];
+  if (typeof env.ok !== "boolean") bad.push("ok 必须是布尔");
+  if (!("data" in env)) bad.push("缺 data");
+  if (!Array.isArray(env.evidence)) bad.push("evidence 必须是数组");
+  if (env.confidence !== null && (typeof env.confidence !== "number" || env.confidence < 0 || env.confidence > 1)) {
+    bad.push("confidence 必须是 0–1 或 null");
+  }
+  if (typeof env.cost_ms !== "number" || !Number.isFinite(env.cost_ms) || env.cost_ms < 0) {
+    bad.push("cost_ms 必须是非负数");
+  }
+  if (typeof env.equiv_class !== "string") bad.push("equiv_class 必须是字符串");
+
+  const hasErr = env.error !== null && env.error !== undefined;
+  if (env.ok === true && hasErr) bad.push("成功信封不许带 error");
+  if (env.ok === false) {
+    if (!hasErr) bad.push("失败信封必须带 error");
+    else if (!ERROR_CODES.includes(env.error.code)) bad.push(`error.code 不在四类里：${env.error.code}`);
+    if (env.data !== null) bad.push("失败信封的 data 必须是 null");
+  }
+  return bad;
+}
+
+/**
+ * 从 lint / precheck 的命中项里提取结构化证据。
+ * 🔴 只认带 `source` 的条目：没有出处的结论不进 evidence，因为 Critic 无法核验它。
+ */
+export function evidenceFromHits(hits, { limit = 200 } = {}) {
+  if (!Array.isArray(hits)) return [];
+  return hits
+    .filter((h) => h && h.source)
+    .slice(0, limit)
+    .map((h) => ({
+      rule: String(h.id || h.rule || ""),
+      source: String(h.source),
+      level: h.level === "P" || h.level === "C" ? h.level : "C",
+      scope: h.scope ? String(h.scope) : undefined,
+    }));
+}
+````
+
+#### `agent/registry.mjs`
+
+> 工具白名单与调用入口：参数校验（不做类型强转）→ run → 包信封 → 由 registry 测 `cost_ms`；等价类只有同类可互替，`control` 不参与降级
+>
+> 222 行｜9.5 KB｜sha256:63d771f3f9
+
+````javascript
+/**
+ * 工具注册表：白名单、参数校验、信封包装、等价类。
+ *
+ * 存在的理由（三条，都是踩过或预见的坑）：
+ *   1. **白名单**：Agent 只能调注册表里的工具。没有这一层，Planner 幻觉出一个工具名，
+ *      Executor 就得抛 "not a function"，错误会冒到用户面前。
+ *   2. **统一包装**：工具只返回裸数据，信封由这里加。避免"每个工具各写一套返回结构"。
+ *   3. **等价类**：降级时只允许同类替换。跨类降级会**静默改变语义** ——
+ *      `lint_listing` 失败后拿 `mine_keywords` 顶上，返回的是词频，不是合规结论，
+ *      但调用方看到的都是 ok:true，这就成了最难查的一类 bug。
+ *
+ * 🔴 铁律：本文件不许 import 任何会写盘的模块。它只做分发与校验，不产生副作用。
+ */
+
+import { ERR, okEnvelope, failEnvelope, checkEnvelope, normalizeConfidence } from "./envelope.mjs";
+
+/** 等价类：只有同类才能互相降级。新增类要先想清楚"它跟谁等价"。 */
+export const EQUIV = Object.freeze({
+  /** 合规/预校验/覆盖度 —— 都是"读文案给判断" */
+  LINT: "lint",
+  /** 词频/词权重/词库快照/建议词 —— 都是"关于词的证据" */
+  KEYWORD: "keyword",
+  /** 模板/主体/驱动/提示词/整套规划 —— 都是"为出图做准备" */
+  PROMPT: "prompt",
+  /** 读历史、比快照 —— 都是"关于过去的事实" */
+  STATE: "state",
+  /** 控制流（反问）。不参与降级，也不参与 DAG 的普通步骤。 */
+  CONTROL: "control",
+});
+
+export const EQUIV_CLASSES = Object.freeze(Object.values(EQUIV));
+
+/* ─────────────────────── 最小 JSON Schema 校验 ───────────────────────
+ * 只支持本项目用得到的子集：type / required / enum / items / maxItems / maximum / minimum。
+ * 为什么不引 ajv：零依赖是这个项目的可移植性前提；而完整 JSON Schema 的边界
+ * （$ref、oneOf、patternProperties）在这里用不上，支持它只会让"校验器本身"成为新的 bug 来源。
+ * 不支持的关键字**静默忽略**，但 `describeLimits()` 会把子集写出来，避免有人以为它全支持。
+ */
+const SUPPORTED = Object.freeze(["type", "required", "properties", "items", "enum", "maxItems", "maximum", "minimum", "description"]);
+
+function typeOf(v) {
+  if (v === null) return "null";
+  if (Array.isArray(v)) return "array";
+  if (Number.isInteger(v)) return "integer";
+  return typeof v;
+}
+
+function matchesType(v, want) {
+  const t = typeOf(v);
+  if (want === "number") return t === "number" || t === "integer";
+  if (want === "integer") return t === "integer";
+  return t === want;
+}
+
+/**
+ * 校验入参，返回问题数组（空 = 通过）。
+ * 注意：不做类型强转 —— 强转会把 "12abc" 悄悄变成 12，让参数错误变成业务错误。
+ */
+export function validateArgs(schema, args) {
+  const bad = [];
+  if (!schema || typeof schema !== "object") return ["工具缺少 inputSchema"];
+  const a = args && typeof args === "object" && !Array.isArray(args) ? args : {};
+
+  for (const key of schema.required || []) {
+    if (a[key] === undefined || a[key] === null || a[key] === "") bad.push(`缺少必填参数：${key}`);
+  }
+  const props = schema.properties || {};
+  for (const [key, sub] of Object.entries(props)) {
+    if (a[key] === undefined) continue;
+    if (sub.type && !matchesType(a[key], sub.type)) {
+      bad.push(`参数 ${key} 类型应为 ${sub.type}，实际是 ${typeOf(a[key])}`);
+      continue;
+    }
+    if (Array.isArray(sub.enum) && !sub.enum.includes(a[key])) {
+      bad.push(`参数 ${key} 必须是 ${sub.enum.join(" / ")} 之一`);
+    }
+    if (typeof a[key] === "number") {
+      if (typeof sub.maximum === "number" && a[key] > sub.maximum) bad.push(`参数 ${key} 不得超过 ${sub.maximum}`);
+      if (typeof sub.minimum === "number" && a[key] < sub.minimum) bad.push(`参数 ${key} 不得小于 ${sub.minimum}`);
+    }
+    if (Array.isArray(a[key]) && typeof sub.maxItems === "number" && a[key].length > sub.maxItems) {
+      bad.push(`参数 ${key} 最多 ${sub.maxItems} 项，实际 ${a[key].length} 项`);
+    }
+    if (Array.isArray(a[key]) && sub.items?.type) {
+      const wrong = a[key].findIndex((x) => !matchesType(x, sub.items.type));
+      if (wrong >= 0) bad.push(`参数 ${key}[${wrong}] 类型应为 ${sub.items.type}`);
+    }
+  }
+  return bad;
+}
+
+export function describeLimits() {
+  return { supported: [...SUPPORTED], note: "未列出的 JSON Schema 关键字会被忽略；需要新关键字时先补 validateArgs 的断言。" };
+}
+
+/* ─────────────────────── 注册表 ─────────────────────── */
+
+/**
+ * @param {Array<{name:string,title:string,equiv_class:string,openWorld?:boolean,
+ *               requires_confirmation?:boolean,inputSchema:object,
+ *               run:(args:object,ctx:object)=>any}>} tools
+ */
+export function createRegistry(tools) {
+  if (!Array.isArray(tools) || tools.length === 0) throw new Error("注册表至少要有一个工具");
+
+  const byName = new Map();
+  for (const t of tools) {
+    if (!t || typeof t.name !== "string" || !/^[a-z][a-z0-9_]{1,48}$/.test(t.name)) {
+      throw new Error(`工具名不合法：${JSON.stringify(t?.name)}（要求小写字母开头，只含 a-z0-9_）`);
+    }
+    if (byName.has(t.name)) throw new Error(`工具名重复：${t.name}`);
+    if (!EQUIV_CLASSES.includes(t.equiv_class)) {
+      throw new Error(`工具 ${t.name} 的等价类不合法：${t.equiv_class}`);
+    }
+    if (typeof t.run !== "function") throw new Error(`工具 ${t.name} 缺少 run()`);
+    if (!t.inputSchema || t.inputSchema.type !== "object") {
+      throw new Error(`工具 ${t.name} 的 inputSchema 必须是 object`);
+    }
+    byName.set(t.name, t);
+  }
+
+  const names = [...byName.keys()];
+
+  /** 白名单判定。单独暴露是为了让 selftest 能直接测"不存在的工具名被拒"。 */
+  function has(name) {
+    return byName.has(name);
+  }
+
+  /** 同类才可降级；跨类一律 false，由调用方记 trace 而不是静默替换。 */
+  function canDowngrade(from, to) {
+    const a = byName.get(from);
+    const b = byName.get(to);
+    if (!a || !b) return false;
+    if (a.equiv_class === EQUIV.CONTROL || b.equiv_class === EQUIV.CONTROL) return false;
+    return a.equiv_class === b.equiv_class;
+  }
+
+  /** 按等价类取候选（Planner 的"单轮候选 ≤5"靠它裁剪）。 */
+  function candidatesOf(cls, limit = 5) {
+    return names.filter((n) => byName.get(n).equiv_class === cls).slice(0, limit);
+  }
+
+  /**
+   * 唯一调用入口。
+   * @param {string} name
+   * @param {object} args
+   * @param {{now?:()=>number}} [opts] now 可注入，让 selftest 能构造确定的耗时
+   */
+  async function invoke(name, args = {}, opts = {}) {
+    const now = typeof opts.now === "function" ? opts.now : Date.now;
+    const t0 = now();
+
+    if (!byName.has(name)) {
+      return failEnvelope(ERR.NOT_FOUND, `没有这个工具：${name}`, `可用工具：${names.join(", ")}`);
+    }
+    const tool = byName.get(name);
+
+    const argProblems = validateArgs(tool.inputSchema, args);
+    if (argProblems.length) {
+      return failEnvelope(ERR.ARG, argProblems.join("；"), "按 inputSchema 修正参数后重试；不要改工具名。");
+    }
+
+    let raw;
+    try {
+      raw = await tool.run(args, { now });
+    } catch (e) {
+      const msg = e && e.message ? String(e.message) : String(e);
+      const code = /timeout|timed out|ETIMEDOUT/i.test(msg) ? ERR.TIMEOUT : ERR.TOOL;
+      const env = failEnvelope(code, `${name} 执行失败：${msg}`, "这属于工具内部错误，不要用同名参数重试超过 1 次。");
+      env.cost_ms = Math.max(0, now() - t0);
+      return env;
+    }
+
+    // 工具可以返回 `{ data, evidence, confidence, handle }` 或直接返回数据本身。
+    const isBoxed = raw && typeof raw === "object" && !Array.isArray(raw) && ("data" in raw || "evidence" in raw || "confidence" in raw);
+    const env = okEnvelope(isBoxed ? raw.data : raw, {
+      evidence: isBoxed ? raw.evidence : [],
+      confidence: isBoxed ? raw.confidence : null,
+      equiv_class: tool.equiv_class,
+      handle: isBoxed ? raw.handle : undefined,
+    });
+    env.cost_ms = Math.max(0, now() - t0);
+
+    const problems = checkEnvelope(env);
+    if (problems.length) {
+      const bad = failEnvelope(ERR.TOOL, `工具 ${name} 返回的信封不合格：${problems.join("；")}`, "这是实现缺陷，不要重试。");
+      bad.cost_ms = env.cost_ms;
+      return bad;
+    }
+    return env;
+  }
+
+  return {
+    names,
+    has,
+    canDowngrade,
+    candidatesOf,
+    invoke,
+    get size() { return names.length; },
+    /** 对外描述（给 Planner 的 prompt 用），不含 run，避免被误当成可直接执行。 */
+    describe() {
+      return names.map((n) => {
+        const t = byName.get(n);
+        return {
+          name: t.name,
+          title: t.title,
+          equiv_class: t.equiv_class,
+          openWorld: Boolean(t.openWorld),
+          requires_confirmation: Boolean(t.requires_confirmation),
+          inputSchema: t.inputSchema,
+        };
+      });
+    },
+  };
+}
+
+/** 供 Planner prompt 用的紧凑清单：一行一个，控制上下文长度。 */
+export function compactToolList(reg) {
+  return reg.describe().map((t) => `- ${t.name}（${t.equiv_class}）：${t.title}${t.openWorld ? " [出网]" : ""}`).join("\n");
+}
+
+export { normalizeConfidence };
+````
+
+#### `agent/tools.mjs`
+
+> 13 个工具的真实实现（质检 / 预校验 / 覆盖度 / 词频 / 权重 / 快照 / 搜索建议 / 出图 Prompt / 图包规划 / 主体抽取 / 驱动力诊断 / 模板匹配 / 反问）。全部复用 `assets/` 里的同一份纯函数，不另写一套
+>
+> 443 行｜17.2 KB｜sha256:7603e9fe6b
+
+````javascript
+/**
+ * Agent 工具集：12 个可执行工具 + 1 个控制流工具。
+ *
+ * 🔴 一条总原则：**这里不实现任何判断，只做适配**。
+ *    合规、词权重、模板匹配、主体抽取的逻辑全部在 `assets/` 里，本文件只负责
+ *    "把 Agent 的扁平参数转成领域函数的入参，再把结果装进统一信封"。
+ *    一旦在这里写了第二份判断逻辑，就会出现"界面上说合规、Agent 说不合规"，
+ *    而这种不一致比功能缺失更难查。
+ *
+ * 🔴 等价类（equiv_class）决定谁能在失败时顶替谁：
+ *    lint    —— 读文案给判断（合规 / 预校验 / 覆盖度）
+ *    keyword —— 关于词的证据（词频 / 权重 / 快照 / 建议词）
+ *    prompt  —— 为出图做准备（主体 / 驱动 / 模板 / 单张 / 整套）
+ *    state   —— 关于过去的事实（快照对比）
+ *    control —— 控制流（反问），不参与降级
+ */
+
+import { lintListing, precheckForUpload, analyzeCoverage, mineKeywords } from "../assets/listing.js";
+import { composePrompt, matchTemplate, diagnoseConversionDriver } from "../assets/prompt-engine.js";
+import { extractSubject, runLocalTurn } from "../assets/orchestrator.js";
+import { analyzeKeywords } from "../assets/competitor-keywords.js";
+import { suggest } from "../assets/amazon-suggest.js";
+import { readLatest } from "../assets/keywords-store.js";
+import { queryKeywords } from "../assets/keyword-vault.js";
+import { EQUIV } from "./registry.mjs";
+import { evidenceFromHits } from "./envelope.mjs";
+
+/* ─────────────────────── 入参归一 ───────────────────────
+ * 与 mcp/server.mjs 的 listingOf/ctxOf 同口径：MCP 的扁平参数与界面的结构体
+ * 必须映射到同一组字段，否则"同一个 Listing 在两边判出不同结果"。
+ */
+function listingOf(a) {
+  return {
+    title: String(a.title || ""),
+    highlights: String(a.highlights || ""),
+    bullets: Array.isArray(a.bullets) ? a.bullets : String(a.bullets || "").split("\n").filter(Boolean),
+    searchTerms: String(a.searchTerms || ""),
+    description: String(a.description || ""),
+  };
+}
+
+function ctxOf(a) {
+  return {
+    brand: String(a.brand || ""),
+    primaryKeyword: String(a.primaryKeyword || ""),
+    category: a.category ? String(a.category).toLowerCase() : undefined,
+    isMedia: Boolean(a.isMedia),
+  };
+}
+
+const LISTING_PROPS = {
+  title: { type: "string", description: "标题" },
+  highlights: { type: "string", description: "Item Highlights（≤125 字符）" },
+  bullets: { type: "array", items: { type: "string" }, maxItems: 50, description: "五点" },
+  searchTerms: { type: "string", description: "后台 Search Terms（按字节，≤250）" },
+  description: { type: "string", description: "商品描述（可选）" },
+  brand: { type: "string", description: "品牌；为空会被判硬缺口" },
+  primaryKeyword: { type: "string", description: "核心关键词" },
+  category: { type: "string", description: "品类，如 home / fashion" },
+  isMedia: { type: "boolean", description: "图书/音乐/影像类目 → 标题上限 200" },
+};
+
+export const TOOLS = [
+  /* ── 1. 合规质检 ── */
+  {
+    name: "lint_listing",
+    title: "Listing 质检（28 条规则）",
+    equiv_class: EQUIV.LINT,
+    inputSchema: { type: "object", properties: LISTING_PROPS, required: [] },
+    run: (a) => {
+      const r = lintListing(listingOf(a), ctxOf(a));
+      const hits = r.results.filter((x) => x.status === "命中");
+      const unjudged = r.results.filter((x) => x.status === "跳过" || x.status === "异常");
+      return {
+        data: {
+          conclusion: r.summary.conclusion,
+          counts: {
+            total: r.summary.total, hit: r.summary.hit,
+            hitP: r.summary.hitP, hitC: r.summary.hitC,
+            checked: r.summary.checked, skipped: r.summary.skipped, errored: r.summary.errored,
+          },
+          hits: hits.map((x) => ({
+            id: x.id, level: x.level, scope: x.scope,
+            detail: x.detail, source: x.source, why: x.why, fix: x.fix,
+          })),
+          unjudged: unjudged.map((x) => ({ id: x.id, status: x.status, detail: x.detail })),
+          note: "checked = total - skipped - errored。跳过与异常都不计入通过。",
+        },
+        evidence: evidenceFromHits(hits),
+      };
+    },
+  },
+
+  /* ── 2. 上传前预校验 ── */
+  {
+    name: "precheck_upload",
+    title: "上传前预校验（三层）",
+    equiv_class: EQUIV.LINT,
+    inputSchema: { type: "object", properties: LISTING_PROPS, required: [] },
+    run: (a) => {
+      const r = precheckForUpload(listingOf(a), ctxOf(a));
+      return {
+        data: {
+          blockers: r.blockers, warnings: r.warnings, externals: r.externals,
+          note: "externals 是 UPC / 类目节点 / 价格库存 / 主图 / 合规文件 —— 本地工具查不到，别当成已通过。",
+        },
+      };
+    },
+  },
+
+  /* ── 3. 关键词覆盖度 ── */
+  {
+    name: "analyze_coverage",
+    title: "关键词覆盖度",
+    equiv_class: EQUIV.LINT,
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...LISTING_PROPS,
+        keywords: { type: "array", items: { type: "string" }, maxItems: 500, description: "候选关键词" },
+        top: { type: "number", maximum: 500, description: "最多分析多少个词，默认 30" },
+      },
+      required: ["keywords"],
+    },
+    // 🔴 覆盖度是**判断**，必须带证据：每行的 provenance（给定词表 / 竞品标题）
+    //    就是这条结论的出处。没有它，Critic 只能判"无证据"，用户也没法核验。
+    run: (a) => {
+      const data = analyzeCoverage(listingOf(a), {
+        keywords: Array.isArray(a.keywords) ? a.keywords : [],
+        top: Number(a.top) > 0 ? Number(a.top) : 30,
+      });
+      const rows = Array.isArray(data && data.rows) ? data.rows : [];
+      return {
+        data,
+        // 只保留有来源的行；没来源的行本身就不该被当成证据。
+        evidence: rows.filter((r) => r && r.source).slice(0, 30).map((r) => ({
+          rule: `coverage:${r.term}`,
+          source: String(r.source),
+          level: "C",
+          scope: r.action || "",
+        })),
+      };
+    },
+  },
+
+  /* ── 4. 词频挖掘 ── */
+  {
+    name: "mine_keywords",
+    title: "词频挖掘（本地，不联网）",
+    equiv_class: EQUIV.KEYWORD,
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "竞品标题 + 五点，多段用 --- 或换行分隔" },
+        top: { type: "number", maximum: 500, description: "返回前 N 个，默认 40" },
+        lang: { type: "string", description: "语种代码，如 de / ja" },
+        includeNgrams: { type: "boolean", description: "是否统计 2–3 词短语，默认 true" },
+      },
+      required: ["text"],
+    },
+    run: (a) => ({
+      data: mineKeywords(String(a.text || ""), {
+        top: Number(a.top) > 0 ? Number(a.top) : 40,
+        lang: a.lang || "",
+        includeNgrams: a.includeNgrams !== false,
+      }),
+    }),
+  },
+
+  /* ── 5. 竞品词权重 ── */
+  {
+    name: "keyword_weights",
+    title: "竞品词权重（覆盖率 50% + 位置 30% + 精准度 20%）",
+    equiv_class: EQUIV.KEYWORD,
+    inputSchema: {
+      type: "object",
+      properties: {
+        titles: { type: "array", items: { type: "string" }, maxItems: 200, description: "竞品标题（至少 2 条）" },
+        productName: { type: "string", description: "自己的产品名，用于剔除自指词" },
+        extraWords: { type: "array", items: { type: "string" }, maxItems: 200, description: "补充词表" },
+      },
+      required: ["titles"],
+    },
+    run: (a) => ({
+      data: analyzeKeywords(Array.isArray(a.titles) ? a.titles : [], {
+        productName: String(a.productName || ""),
+        extraWords: Array.isArray(a.extraWords) ? a.extraWords : [],
+      }),
+    }),
+  },
+
+  /* ── 6. 本周词库快照（只读） ── */
+  {
+    name: "keyword_snapshot",
+    title: "本周词库快照（只读）",
+    equiv_class: EQUIV.KEYWORD,
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "按词面模糊筛选" },
+        limit: { type: "number", minimum: 1, maximum: 500, description: "最多返回多少条，默认 50" },
+        category: { type: "string", description: "只看某个类目/分组" },
+        sort: { type: "string", enum: ["roots", "new", "az"], description: "排序：roots / new / az" },
+      },
+      required: [],
+    },
+    run: (a) => {
+      const r = readLatest();
+      if (!r.ok) {
+        // 「还没有词库」不是工具坏了，是数据还没生成 —— 返回可执行的下一步，别让它反复重试。
+        return {
+          data: {
+            available: false,
+            reason: r.reason,
+            hint: "词库由每周定时任务生成；本地先跑 `node tools/collect-keywords.mjs`（约 3–5 分钟）。",
+          },
+          confidence: null,
+        };
+      }
+      const snap = r.snapshot;
+      const cat = String(a.category || "").trim();
+      const sort = ["roots", "new", "az"].includes(String(a.sort || "")) ? String(a.sort) : "roots";
+      const kw = queryKeywords(snap, { q: a.query || "", limit: Number(a.limit) || 50, group: cat, sort });
+      return {
+        data: {
+          available: true,
+          site: snap.site,
+          generatedAt: snap.generatedAt,
+          ageDays: r.staleness.ageDays,
+          stale: r.staleness.state !== "fresh",
+          counts: {
+            keywords: snap.summary?.keywordCount ?? snap.keywords.length,
+            asins: snap.summary?.asinCount ?? snap.asins.length,
+          },
+          keywordsTotal: kw.total,
+          keywordsTruncated: kw.truncated,
+          keywords: kw.rows,
+          note: "rootCount = 被几个词根带出，不是热度；没有搜索量。",
+        },
+      };
+    },
+  },
+
+  /* ── 7. 搜索建议词（唯一出网工具） ── */
+  {
+    name: "amazon_suggest",
+    title: "亚马逊搜索建议词（出网）",
+    equiv_class: EQUIV.KEYWORD,
+    openWorld: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        prefix: { type: "string", description: "词根/前缀，如 ceramic mug" },
+        site: { type: "string", description: "站点代码，如 US / DE / UK" },
+        limit: { type: "number", minimum: 1, maximum: 11, description: "最多返回多少条，默认 11" },
+      },
+      required: ["prefix"],
+    },
+    run: (a) => suggest(String(a.prefix || ""), a.site || "US", Number(a.limit) || 11),
+  },
+
+  /* ── 8. 单张图 Prompt ── */
+  {
+    name: "build_image_prompt",
+    title: "图片 Prompt 组装",
+    equiv_class: EQUIV.PROMPT,
+    inputSchema: {
+      type: "object",
+      properties: {
+        subject: { type: "string", description: "产品主体" },
+        templateId: { type: "string", description: "模板 id，默认 hero-image" },
+        figure: { type: "string", description: "图型，如 main / hero / benefit / scene" },
+        ratio: { type: "string", description: "画幅比例，如 1:1 / 16:9 / 2:3" },
+        slot: { type: "string", enum: ["design", "main", "secondary", "aplus"], description: "投放位" },
+        purpose: { type: "string", description: "这张图要解决什么" },
+        headline: { type: "string", description: "图内文字，可留空" },
+        evidence: { type: "array", items: { type: "string" }, maxItems: 50, description: "写进图里的证据点" },
+        cta: { type: "string", description: "行动号召" },
+      },
+      required: ["subject"],
+    },
+    run: (a) => {
+      const out = composePrompt({
+        subject: String(a.subject),
+        templateId: a.templateId || "hero-image",
+        figure: a.figure,
+        slot: a.slot,
+        purpose: a.purpose,
+        headline: a.headline,
+        evidence: Array.isArray(a.evidence) ? a.evidence : [],
+        cta: a.cta,
+        sizeRatio: a.ratio || "1:1",
+      });
+      return {
+        data: {
+          prompt: out.prompt,
+          meta: out.meta,
+          note: "prompt 是给生图模型的输入；成图质量由模型决定，本工具不预测效果。",
+        },
+      };
+    },
+  },
+
+  /* ── 9. 整套图规划 ── */
+  {
+    name: "plan_image_pack",
+    title: "整套图规划（1 张合规首图 + 主图 + 详情页）",
+    equiv_class: EQUIV.PROMPT,
+    inputSchema: {
+      type: "object",
+      properties: {
+        message: { type: "string", description: "用户原话或产品描述" },
+        category: { type: "string", description: "品类（可选，影响模板选择）" },
+        driver: { type: "string", enum: ["visual", "pain", "emotion"], description: "转化驱动力（可选）" },
+      },
+      required: ["message"],
+    },
+    run: (a) => {
+      const out = runLocalTurn({ message: String(a.message), pack: true });
+      const plan = out?.packPlan;
+      if (!plan?.items?.length) {
+        return { data: null, confidence: 0 };
+      }
+      return {
+        data: {
+          total: plan.items.length,
+          counts: plan.counts,
+          amazonMain: Boolean(plan.amazonMain),
+          angleAudit: plan.angleAudit,
+          items: plan.items.map((it) => ({
+            code: it.code, purpose: it.purpose, ratio: it.meta?.ratio || it.size, prompt: it.prompt,
+          })),
+          // 机械自检结果必须一起返回：只说"规划好了"而不给自检结论，等于让人自己猜。
+          audit: Array.isArray(out.audit) ? out.audit : [],
+          subject: out.subject || "",
+          subjectMissing: Boolean(out.subjectMissing),
+        },
+        confidence: out.subjectMissing ? 0.3 : 0.85,
+      };
+    },
+  },
+
+  /* ── 10. 主体抽取 ── */
+  {
+    name: "extract_subject",
+    title: "产品主体抽取（带置信度，用于触发澄清）",
+    equiv_class: EQUIV.PROMPT,
+    inputSchema: {
+      type: "object",
+      properties: {
+        message: { type: "string", description: "用户原话" },
+      },
+      required: ["message"],
+    },
+    run: (a) => {
+      const s = extractSubject(String(a.message || ""));
+      // 🔴 这是**启发式**，不是概率模型：长度 < 3 视作可能抽错，交给 ask_user 澄清。
+      //    写死 0.85 是因为"抽到且长度正常"在实践中够用；不写 0.99，因为没法证明。
+      const confidence = !s ? 0 : (s.length >= 3 ? 0.85 : 0.45);
+      return {
+        data: {
+          subject: s,
+          candidates: s ? [{ name: s, confidence }] : [],
+          note: "confidence 是长度启发式，不是模型概率；< 0.6 应触发 ask_user。",
+        },
+        confidence,
+      };
+    },
+  },
+
+  /* ── 11. 转化驱动力诊断 ── */
+  {
+    name: "diagnose_driver",
+    title: "转化驱动力诊断（visual / pain / emotion）",
+    equiv_class: EQUIV.PROMPT,
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "产品描述或用户原话" },
+      },
+      required: ["text"],
+    },
+    run: (a) => ({ data: diagnoseConversionDriver(String(a.text || "")) }),
+  },
+
+  /* ── 12. 模板匹配 ── */
+  {
+    name: "match_template",
+    title: "模板匹配（返回候选 + 理由）",
+    equiv_class: EQUIV.PROMPT,
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "用户原话或产品描述" },
+        explicitId: { type: "string", description: "用户明确点选的模板 id（可选）" },
+        category: { type: "string", description: "品类（可选）" },
+        driver: { type: "string", enum: ["visual", "pain", "emotion"], description: "驱动力（可选）" },
+        hasReference: { type: "boolean", description: "是否带参考图" },
+      },
+      required: ["text"],
+    },
+    run: (a) => {
+      const m = matchTemplate(String(a.text || ""), {
+        explicitId: a.explicitId || undefined,
+        context: { category: a.category, driver: a.driver, hasReference: Boolean(a.hasReference) },
+      });
+      return {
+        data: m,
+        // 显式指定 = 1；词证据命中 = 0.9；上下文补位 = 0.6；兜底 = 0.2
+        confidence: m.source === "explicit" ? 1 : m.source === "keyword" ? 0.9 : m.source === "context" ? 0.6 : 0.2,
+      };
+    },
+  },
+
+  /* ── 13. 反问（控制流，不参与降级） ── */
+  {
+    name: "ask_user",
+    title: "向用户反问（问题 + 3 候选 + 都不是）",
+    equiv_class: EQUIV.CONTROL,
+    requires_confirmation: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        question: { type: "string", description: "一句人话问题" },
+        options: { type: "array", items: { type: "string" }, maxItems: 3, description: "候选（最多 3 个）" },
+        allowNone: { type: "boolean", description: "是否给「都不是」出口，默认 true" },
+      },
+      required: ["question"],
+    },
+    run: (a) => ({
+      data: {
+        question: String(a.question || ""),
+        options: (Array.isArray(a.options) ? a.options : []).slice(0, 3),
+        // 🔴 必须给「都不是」：只有 3 个候选而没有否定路径，用户被迫在错选项里选一个，
+        //    这比不问更糟（会把错误前提写进会话记忆）。
+        allowNone: a.allowNone !== false,
+      },
+      confidence: 1,
+    }),
+  },
+];
+
+export const TOOL_NAMES = TOOLS.map((t) => t.name);
+````
+
+#### `agent/planner.mjs`
+
+> Planner：模型计划（温度 0）→ 校验 DAG（幻觉工具 / 重复 id / 依赖缺失 / 成环 / 超 12 步 / 出网 >3 / 反问必须是终点）→ 失败退确定性规则计划 → 都不行如实失败
+>
+> 386 行｜17.5 KB｜sha256:a7b6bf7885
+
+````javascript
+/**
+ * Planner：把一句需求变成一张**可校验的 DAG**，而不是一段自由文本。
+ *
+ * 三条设计约束（都来自踩坑，不是为了好看）：
+ *
+ *   1. **纯函数优先**。`extractJSON` / `validatePlan` / `planByRules` 全部可在 Node 里直接
+ *      import 并断言，不碰网络、不读环境变量。模型调用由外部注入 `callModel`。
+ *      —— 否则"离线能跑、线上不一样"这类分叉会再次出现。
+ *   2. **校验不过就报错，不猜**。模型漏字段、工具名幻觉、依赖成环、参数类型不对，
+ *      一律返回 problems 列表，由调用方决定是重试还是降级到规则计划。
+ *      **不做"尽力修复"**：把 `"top": "12abc"` 修成 12 会让参数错误伪装成业务结论。
+ *   3. **规则计划是兜底，不是残废版**。没配模型时（本项目默认状态）必须照样能跑，
+ *      只是覆盖面窄一些 —— 而不是整条链路不可用。
+ *
+ * 🔴 本文件不许 import 任何会写盘的模块，也不许直接 fetch。
+ */
+
+import { validateArgs, EQUIV } from "./registry.mjs";
+import { ERR, failEnvelope } from "./envelope.mjs";
+
+/** prompt 版本号：改了 system prompt 就改这里，评测报表按版本分组对比。 */
+export const PROMPT_VERSION = "plan@1";
+
+/** 单张计划最多几步。超过这个数，人已经看不懂了，出错也定位不了。 */
+export const MAX_STEPS = 12;
+
+/** 出网工具最多几个。出网 = 慢 + 可能被限流 + 可能花钱。 */
+export const MAX_OPENWORLD = 3;
+
+/* ─────────────────────── 模型侧：prompt 与解析 ─────────────────────── */
+
+/**
+ * @param {{goal:string, ctx?:object, registry:object}} p
+ * @returns {{system:string, user:string}}
+ */
+export function buildPlannerPrompt({ goal, ctx = {}, registry }) {
+  const tools = registry.describe().map((t) => ({
+    name: t.name,
+    cls: t.equiv_class,
+    desc: t.title,
+    openWorld: t.openWorld || false,
+    schema: t.inputSchema,
+  }));
+
+  const system = [
+    "你是一个跨境电商 Listing 工具的**任务规划器**。",
+    "你的唯一输出是一张 JSON 任务图，不要解释、不要 markdown 围栏、不要多余文字。",
+    "",
+    "输出格式：",
+    '{"goal":"<一句话复述目标>","steps":[{"id":"s1","tool":"<工具名>","args":{...},"deps":[],"why":"<为什么需要这一步>"}]}',
+    "",
+    "硬性规则：",
+    `1. 只能使用工具清单里的名字，不许自创；步骤数 ≤ ${MAX_STEPS}。`,
+    "2. id 形如 s1、s2，唯一；deps 只能引用前面出现过的 id。",
+    "3. args 必须符合该工具的 inputSchema；缺必填参数时，用 ask_user 反问，不要瞎填。",
+    "4. 参数可以引用上游结果：字符串 \"@s1.terms[*].term\" 表示取 s1 输出（data）里 terms 数组每项的 term。",
+    "5. 合规/规则判断只由工具给出，你不许在 why 里写结论（例如不许写\"标题超了 12 个字符\"）。",
+    "6. 不确定就少写几步。宁可 2 步做对，不要 8 步猜。",
+  ].join("\n");
+
+  const user = [
+    `需求：${goal}`,
+    "",
+    "工具清单（name / 等价类 / 说明 / 入参 schema）：",
+    JSON.stringify(tools, null, 1),
+    "",
+    "可用上下文（可能为空；里面的值可以直接用）：",
+    JSON.stringify(ctx || {}, null, 1).slice(0, 4000),
+  ].join("\n");
+
+  return { system, user };
+}
+
+/**
+ * 从模型输出里取出 JSON。只做两件**无损**的事：剥 ``` 围栏、取首个 { 到末个 }。
+ * 不做尾逗号修复、不做单引号替换 —— 那些"修复"会让坏输出看起来像好输出。
+ * @returns {{ok:true, value:any} | {ok:false, error:string}}
+ */
+export function extractJSON(text) {
+  if (typeof text !== "string" || !text.trim()) return { ok: false, error: "模型返回空内容" };
+  let s = text.trim();
+  const fence = s.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fence) s = fence[1].trim();
+  const a = s.indexOf("{");
+  const b = s.lastIndexOf("}");
+  if (a < 0 || b <= a) return { ok: false, error: "模型输出里没有 JSON 对象" };
+  try {
+    return { ok: true, value: JSON.parse(s.slice(a, b + 1)) };
+  } catch (e) {
+    return { ok: false, error: `JSON 解析失败：${e.message}` };
+  }
+}
+
+/* ─────────────────────── 计划校验（纯函数） ─────────────────────── */
+
+const ID_RE = /^[A-Za-z][A-Za-z0-9_]{0,23}$/;
+
+/** 值里有没有 `@s1...` 引用（含嵌套）。 */
+function hasRef(v) {
+  if (typeof v === "string") return v.startsWith("@");
+  if (Array.isArray(v)) return v.some(hasRef);
+  if (v && typeof v === "object") return Object.values(v).some(hasRef);
+  return false;
+}
+
+/** 拓扑排序；有环返回 null。稳定：同层按原顺序。 */
+function topo(steps) {
+  const byId = new Map(steps.map((s) => [s.id, s]));
+  const indeg = new Map(steps.map((s) => [s.id, s.deps.length]));
+  const out = [];
+  const queue = steps.filter((s) => s.deps.length === 0).map((s) => s.id);
+  while (queue.length) {
+    const id = queue.shift();
+    out.push(byId.get(id));
+    for (const s of steps) {
+      if (s.deps.includes(id)) {
+        const n = indeg.get(s.id) - 1;
+        indeg.set(s.id, n);
+        if (n === 0) queue.push(s.id);
+      }
+    }
+  }
+  return out.length === steps.length ? out : null;
+}
+
+/**
+ * 校验并归一化一张计划。
+ * @returns {{ok:boolean, plan:object|null, problems:string[], order:string[]|null}}
+ */
+export function validatePlan(raw, { registry } = {}) {
+  const problems = [];
+  const push = (m) => problems.push(m);
+
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, plan: null, problems: ["计划必须是 JSON 对象"], order: null };
+  }
+  const rawSteps = raw.steps;
+  if (!Array.isArray(rawSteps) || rawSteps.length === 0) {
+    return { ok: false, plan: null, problems: ["steps 必须是非空数组"], order: null };
+  }
+  if (rawSteps.length > MAX_STEPS) push(`步骤数 ${rawSteps.length} 超过上限 ${MAX_STEPS}`);
+
+  const steps = [];
+  const seen = new Set();
+  let openWorld = 0;
+  let controls = 0;
+
+  for (let i = 0; i < rawSteps.length; i++) {
+    const s = rawSteps[i];
+    const at = `第 ${i + 1} 步`;
+    if (!s || typeof s !== "object" || Array.isArray(s)) { push(`${at} 不是对象`); continue; }
+
+    const id = typeof s.id === "string" ? s.id.trim() : "";
+    if (!ID_RE.test(id)) { push(`${at} 的 id 不合法：${JSON.stringify(s.id)}（要求字母开头，字母数字下划线，≤24 字符）`); continue; }
+    if (seen.has(id)) { push(`${at} 的 id 重复：${id}`); continue; }
+    seen.add(id);
+
+    const tool = typeof s.tool === "string" ? s.tool : "";
+    if (!tool) { push(`${at}（${id}）缺少 tool`); continue; }
+    if (registry && !registry.has(tool)) {
+      // 幻觉工具名是最常见的失败模式，报错时把可用名单带上，重试才有意义。
+      push(`${at}（${id}）的工具不存在：${tool}；可用：${registry.names.join(", ")}`);
+      continue;
+    }
+
+    const desc = registry ? registry.describe().find((t) => t.name === tool) : null;
+    if (desc && desc.openWorld) openWorld++;
+    if (desc && desc.equiv_class === EQUIV.CONTROL) controls++;
+
+    const args = s.args === undefined ? {} : s.args;
+    if (!args || typeof args !== "object" || Array.isArray(args)) {
+      push(`${at}（${id}）的 args 必须是对象`);
+      continue;
+    }
+    // 🔴 引用了上游的字符串到执行期才有值，这里不能整段跳过校验 ——
+    //    那会让"带一个 @ 引用"变成绕过 schema 的后门。做法是：
+    //    必填只看"键在不在"，类型/枚举/上限只查**字面量**部分。
+    if (desc) {
+      const required = desc.inputSchema.required || [];
+      for (const k of required) {
+        if (!(k in args)) push(`${at}（${id}）缺少必填参数：${k}`);
+      }
+      const literal = {};
+      const refKeys = new Set();
+      for (const [k, v] of Object.entries(args)) {
+        if (hasRef(v)) refKeys.add(k); else literal[k] = v;
+      }
+      for (const p of validateArgs(desc.inputSchema, literal)) {
+        if (/^缺少必填参数：/.test(p) && refKeys.has(p.split("：")[1])) continue;
+        push(`${at}（${id}）${p}`);
+      }
+    }
+
+    const deps = s.deps === undefined ? [] : s.deps;
+    if (!Array.isArray(deps) || deps.some((d) => typeof d !== "string")) {
+      push(`${at}（${id}）的 deps 必须是字符串数组`);
+      continue;
+    }
+    if (deps.includes(id)) push(`${at}（${id}）不能依赖自己`);
+    // 🔴 写操作**不是**"计划非法"，是"要先给用户看一眼"。
+    //    早先这里直接判失败，导致预览这条路根本走不通（计划进不来，界面拿不到预览）。
+    //    真正的执行拦截在 executor：没确认的写操作会被挡成 rule_blocked。
+    const needsConfirm = Boolean(desc && desc.requires_confirmation && s.confirmed !== true);
+
+    steps.push({
+      id, tool, args, deps: [...new Set(deps)],
+      why: typeof s.why === "string" ? s.why.slice(0, 200) : "",
+      confirmed: s.confirmed === true,
+      needs_confirmation: needsConfirm,
+    });
+  }
+
+  if (openWorld > MAX_OPENWORLD) push(`出网步骤 ${openWorld} 个，超过上限 ${MAX_OPENWORLD}`);
+  if (controls > 1) push(`反问步骤 ${controls} 个，最多 1 个`);
+
+  // 依赖必须指向已存在的 id（允许指向后面的 id，但那样更容易写错，这里一并接受，靠 topo 兜）
+  for (const s of steps) {
+    for (const d of s.deps) {
+      if (!seen.has(d)) push(`${s.id} 依赖了不存在的步骤 ${d}`);
+    }
+  }
+  const order = problems.length ? null : topo(steps);
+
+  // 反问必须是终点：它没有数据产出，后面还挂步骤等于假装能往下走。
+  if (order) {
+    for (const s of steps) {
+      const desc = registry ? registry.describe().find((t) => t.name === s.tool) : null;
+      if (desc && desc.equiv_class === EQUIV.CONTROL && steps.some((o) => o.deps.includes(s.id))) {
+        push(`反问步骤 ${s.id} 后面还有步骤依赖它 —— 反问必须是终点`);
+      }
+    }
+  }
+  if (!order && !problems.length) push("步骤依赖成环");
+
+  const ok = problems.length === 0;
+  return {
+    ok,
+    problems,
+    order: ok ? order.map((s) => s.id) : null,
+    plan: ok ? { goal: typeof raw.goal === "string" ? raw.goal.slice(0, 300) : "", steps, prompt_version: PROMPT_VERSION } : null,
+  };
+}
+
+/** 解析模型原文 → 计划。两步失败都归成 `arg_error`（模型给的东西不合规）。 */
+export function parsePlan(text, opts = {}) {
+  const j = extractJSON(text);
+  if (!j.ok) return { ok: false, plan: null, problems: [j.error], order: null };
+  return validatePlan(j.value, opts);
+}
+
+/* ─────────────────────── 规则兜底计划（不依赖模型） ─────────────────────── */
+
+const INTENT = [
+  // 「超长 / 字数 / 字符」也算质检：用户不会先说"质检"，他只会说"标题是不是太长了"。
+  // 这几个词在别处（关键词/出图）不会出现，加上不会误吞其它意图。
+  { key: "lint", re: /质检|检查|合规|审一下|过一遍|有没有问题|超长|太长|超字数|字数|字符|lint|check/i },
+  { key: "coverage", re: /覆盖|漏了|关键词够|coverage/i },
+  { key: "keyword", re: /词频|挖掘|高频词|关键词|keyword/i },
+  { key: "image", re: /出图|生图|图片|主图|prompt|提示词|image/i },
+];
+
+/** 从上下文里挑出能直接喂给工具的值，避免规则计划全是空参。 */
+function ctxListing(ctx) {
+  const l = ctx && typeof ctx.listing === "object" && ctx.listing ? ctx.listing : {};
+  const out = {};
+  for (const k of ["title", "highlights", "bullets", "searchTerms", "description", "brand", "primaryKeyword", "category"]) {
+    if (typeof l[k] === "string" && l[k]) out[k] = l[k];
+    else if (Array.isArray(l[k]) && l[k].length) out[k] = l[k];
+  }
+  if (typeof l.isMedia === "boolean") out.isMedia = l.isMedia;
+  return out;
+}
+
+/**
+ * 确定性计划：同样的 (goal, ctx) 永远得到同一张图。
+ * 覆盖四类最常见需求；命中不了就返回 null，由调用方如实说"没听懂"，**不硬凑一个计划**。
+ * @returns {object|null} 已通过 validatePlan 的计划
+ */
+export function planByRules(goal, ctx = {}, { registry } = {}) {
+  const g = String(goal || "");
+  const hit = INTENT.filter((i) => i.re.test(g)).map((i) => i.key);
+  if (!hit.length) return null;
+
+  const listing = ctxListing(ctx);
+  const hasListing = Object.keys(listing).length > 0;
+  const steps = [];
+
+  if (hit.includes("lint")) {
+    if (!hasListing) return null; // 没文案就没得质检，别编一个空计划
+    steps.push({ id: "s1", tool: "lint_listing", args: { ...listing }, deps: [], why: "先看现有文案违反了哪些规则" });
+    steps.push({ id: "s2", tool: "precheck_upload", args: { ...listing }, deps: ["s1"], why: "再看上传前会不会被拦（标题/图片/类目三层）" });
+  }
+
+  if (hit.includes("keyword") || hit.includes("coverage")) {
+    const text = [listing.title, ...(Array.isArray(listing.bullets) ? listing.bullets : []), listing.description]
+      .filter(Boolean).join("\n");
+    if (text) {
+      steps.push({ id: "k1", tool: "mine_keywords", args: { text, top: 40 }, deps: [], why: "从自己的文案里挖词频" });
+      steps.push({
+        id: "k2", tool: "analyze_coverage",
+        args: { ...listing, keywords: "@k1.terms[*].term", top: 30 },
+        deps: ["k1"], why: "拿挖出来的词反查覆盖度，找出漏用的高价值词",
+      });
+    }
+  }
+
+  if (hit.includes("image")) {
+    steps.push({ id: "i1", tool: "extract_subject", args: { message: g }, deps: [], why: "先确认要拍的是什么产品" });
+    steps.push({
+      id: "i2", tool: "plan_image_pack", args: { message: g }, deps: ["i1"],
+      why: "主体确认后出整套图规划（首图合规 + 主图 + 详情页）",
+    });
+  }
+
+  if (!steps.length) return null;
+  const v = validatePlan({ goal: g, steps }, { registry });
+  return v.ok ? v.plan : null;
+}
+
+/* ─────────────────────── 组合入口 ─────────────────────── */
+
+/**
+ * 先问模型，失败就退规则，规则也不行就如实失败。
+ *
+ * @param {object} p
+ * @param {string} p.goal
+ * @param {object} [p.ctx]
+ * @param {object} p.registry
+ * @param {(system:string,user:string)=>Promise<string|{text:string,usage:object|null,model:string|null}>} [p.callModel] 不给就只走规则
+ * @param {()=>number} [p.now]
+ * @returns {Promise<{ok:boolean, plan:object|null, source:"model"|"rules"|"none",
+ *                    problems:string[], fallback_reason:string|null, cost_ms:number, prompt_version:string,
+ *                    llm_calls:Array<{model:string|null, usage:object|null, durationMs:number}>}>}
+ */
+export async function plan({ goal, ctx = {}, registry, callModel, now = Date.now }) {
+  const t0 = now();
+  const g = String(goal || "").trim();
+  // 🔴 每次模型调用都记一笔（含 usage 与耗时），供 loop 落盘。
+  //    没有这一层，"这一轮花了多少 token"就只能靠猜 —— 而猜出来的账目比没有账目更坏。
+  const llmCalls = [];
+  const done = (o) => ({ cost_ms: Math.max(0, now() - t0), prompt_version: PROMPT_VERSION, llm_calls: llmCalls.slice(), ...o });
+
+  if (!g) return done({ ok: false, plan: null, source: "none", problems: ["需求为空"], fallback_reason: null });
+
+  let modelProblems = [];
+  if (typeof callModel === "function") {
+    const callT0 = now();
+    try {
+      const { system, user } = buildPlannerPrompt({ goal: g, ctx, registry });
+      const r = await callModel(system, user);
+      // 🔴 零破坏解包（关键）：callModel 有**两种**合法返回值 ——
+      //    ① 裸字符串（11 处测试替身就是这么写的：tools/agent-selftest.mjs 多处 + tools/agent-eval.mjs）
+      //    ② { text, usage, model }（真实服务端，为了把 usage 传下去才扩的）
+      //    把契约改成只接受②，会让那 11 处**本来是对的**替身一起炸 ——
+      //    而它们只关心"给我一段文本"。所以这里两种都认。
+      const text = typeof r === "string" ? r : (r?.text ?? "");
+      const usage = typeof r === "string" ? null : (r?.usage ?? null);
+      const model = typeof r === "string" ? null : (r?.model ?? null);
+      llmCalls.push({ model, usage, durationMs: Math.max(0, now() - callT0) });
+      const v = parsePlan(text, { registry });
+      if (v.ok) return done({ ok: true, plan: v.plan, source: "model", problems: [], fallback_reason: null });
+      modelProblems = v.problems;
+    } catch (e) {
+      // 模型超时/断网：记原因，退规则。**不把模型错误包装成"计划失败"**。
+      modelProblems = [`模型调用失败：${e && e.message ? e.message : e}`];
+    }
+  }
+
+  const rp = planByRules(g, ctx, { registry });
+  if (rp) {
+    return done({
+      ok: true, plan: rp, source: "rules", problems: [],
+      fallback_reason: modelProblems.length ? modelProblems.join("；") : "未配置模型，走确定性规则计划",
+    });
+  }
+  return done({
+    ok: false, plan: null, source: "none",
+    problems: modelProblems.length ? modelProblems : ["需求没命中任何已知意图，且没有模型可用"],
+    fallback_reason: null,
+  });
+}
+
+/** 计划失败时给调用方的统一信封（与工具层同口径）。 */
+export function planFailEnvelope(problems, hint = "把需求说具体一点，或在设置里配置 AI 模型") {
+  return failEnvelope(ERR.ARG, problems.join("；"), hint);
+}
+````
+
+#### `agent/executor.mjs`
+
+> Executor：拓扑执行、`@s1.terms[*].term` 数据绑定、失败重试 1 次、等价类降级（有下游就不降级）、未确认写操作挡成 `blocked`、逐事件回调
+>
+> 261 行｜11.5 KB｜sha256:8973b62246
+
+````javascript
+/**
+ * Executor：按 DAG 顺序执行计划，失败时**只做三种有据可查的处理**：
+ *   重试 1 次 → 同类降级（且仅当没人依赖它的产出）→ 如实上报。
+ *
+ * 为什么不做"自动修参数再试"：那是拿猜测替代证据。参数错就是参数错，
+ * 让 Planner 带着具体 problems 重规划一次，比在这里瞎改靠谱。
+ *
+ * 为什么不做并行：本项目的步骤是**顺序高耦合**的（质检结论要进 Prompt、
+ * 词频结果要进覆盖度）。并行只在步骤之间无依赖时成立，而那种情况下
+ * 用户等待时间本来就由最慢那一步决定 —— 收益接近零，状态却难复现。
+ *
+ * 🔴 不写盘、不 fetch、不读环境变量。所有副作用都在 registry 里的工具内部。
+ */
+
+import { validatePlan } from "./planner.mjs";
+import { ERR, failEnvelope } from "./envelope.mjs";
+import { validateArgs, EQUIV } from "./registry.mjs";
+
+/** 重试次数上限。工具是确定性的，重试 2 次以上只是把同一段失败跑三遍。 */
+export const MAX_RETRY = 1;
+
+/** 每个失败步骤最多尝试几个同类替身。多了等于乱试。 */
+export const MAX_DEGRADE_TRIES = 2;
+
+/* ─────────────────────── 数据绑定 ─────────────────────── */
+
+/**
+ * 解析 `@s1.data.terms[*].term` 这类引用。
+ * 解析不到就抛错 —— **绝不把 "@s1.data.x" 原样传给工具**，那会让参数校验
+ * 报一个看起来毫无关系的类型错误，排查时根本想不到是绑定坏了。
+ */
+export function resolvePath(root, path) {
+  const segs = path.split(".").filter((x) => x !== "");
+  let cur = root;
+  for (const seg of segs) {
+    if (seg === "*") continue; // 通配由上一层负责展开
+    if (Array.isArray(cur)) {
+      const idx = Number(seg);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= cur.length) {
+        throw new Error(`路径 ${path} 在 ${seg} 处越界（数组长度 ${cur.length}）`);
+      }
+      cur = cur[idx];
+    } else if (cur && typeof cur === "object") {
+      if (!(seg in cur)) throw new Error(`路径 ${path} 在 ${seg} 处不存在`);
+      cur = cur[seg];
+    } else {
+      throw new Error(`路径 ${path} 在 ${seg} 处无法继续（当前值不是对象）`);
+    }
+  }
+  return cur;
+}
+
+/** 支持 `a[*].b` 这种展开：把数组里每项的 b 取出来组成新数组。 */
+export function resolveRef(expr, outputs) {
+  const s = String(expr);
+  if (!s.startsWith("@")) return expr;
+  const body = s.slice(1);
+  const m = body.match(/^([A-Za-z][A-Za-z0-9_]{0,23})(?:\.(.*))?$/);
+  if (!m) throw new Error(`引用格式不对：${s}（应形如 @s1 或 @s1.data.x）`);
+  const [, id, rest] = m;
+  if (!(id in outputs)) throw new Error(`引用了还没产出的步骤：${id}`);
+  const root = outputs[id];
+  if (!rest) return root;
+  // `[*]` 只允许出现在最后一段之前，且只展开一层 —— 够用，且行为可预测。
+  const star = rest.match(/^(.*)\[\*\]\.([A-Za-z0-9_.]+)$/);
+  if (star) {
+    const arr = resolvePath(root, star[1]);
+    if (!Array.isArray(arr)) throw new Error(`引用 ${s} 的 ${star[1]} 不是数组`);
+    return arr.map((it) => resolvePath(it, star[2]));
+  }
+  return resolvePath(root, rest);
+}
+
+/** 递归替换 args 里的引用。解析失败抛错，由调用方转成 arg_error。 */
+export function bindArgs(args, outputs) {
+  if (typeof args === "string") {
+    return args.startsWith("@") ? resolveRef(args, outputs) : args;
+  }
+  if (Array.isArray(args)) return args.map((a) => bindArgs(a, outputs));
+  if (args && typeof args === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(args)) out[k] = bindArgs(v, outputs);
+    return out;
+  }
+  return args;
+}
+
+/* ─────────────────────── 执行 ─────────────────────── */
+
+/** 可重试的错误码：工具内部错误与超时。参数错/规则拦截重试无意义。 */
+const RETRYABLE = new Set([ERR.TOOL, ERR.TIMEOUT]);
+
+/** 证据去重：同一条规则同一个出处只留一条。 */
+function mergeEvidence(list, add) {
+  const seen = new Set(list.map((e) => `${e.rule}|${e.source}`));
+  for (const e of add || []) {
+    const k = `${e.rule}|${e.source}`;
+    if (!seen.has(k)) { seen.add(k); list.push(e); }
+  }
+  return list;
+}
+
+/**
+ * @param {object} plan 已通过 validatePlan 的计划
+ * @param {object} p
+ * @param {object} p.registry
+ * @param {object} [p.ctx]
+ * @param {number} [p.maxRetry]
+ * @param {boolean} [p.allowDegrade]
+ * @param {(ev:object)=>void} [p.onEvent] 事件回调（给 SSE 用）；抛错不影响执行
+ * @param {()=>number} [p.now]
+ * @returns {Promise<{ok:boolean, steps:Array, outputs:object, evidence:Array,
+ *                    confidence:number|null, cost_ms:number, awaiting_user:object|null,
+ *                    error:object|null}>}
+ */
+export async function runPlan(plan, {
+  registry, ctx = {}, maxRetry = MAX_RETRY, allowDegrade = true, onEvent, now = Date.now,
+} = {}) {
+  const t0 = now();
+  const emit = (ev) => { try { if (typeof onEvent === "function") onEvent(ev); } catch { /* 回调坏了不该拖垮执行 */ } };
+
+  const v = validatePlan(plan, { registry });
+  if (!v.ok) {
+    return {
+      ok: false, steps: [], outputs: {}, evidence: [], confidence: null,
+      cost_ms: Math.max(0, now() - t0), awaiting_user: null,
+      error: failEnvelope(ERR.ARG, `计划不合法：${v.problems.join("；")}`, "先修计划再执行；不要跳过校验").error,
+    };
+  }
+
+  const steps = v.order.map((id) => plan.steps.find((s) => s.id === id));
+  const outputs = {};
+  const trace = [];
+  const evidence = [];
+  const failed = new Set();
+  let awaiting = null;
+
+  for (const step of steps) {
+    const desc = registry.describe().find((t) => t.name === step.tool);
+    const base = { id: step.id, tool: step.tool, why: step.why };
+
+    // 上游没产出 → 跳过。**不带着半截数据继续跑**，那会产出一个看起来正常的错结论。
+    const deadDeps = step.deps.filter((d) => failed.has(d));
+    if (deadDeps.length) {
+      failed.add(step.id);
+      trace.push({ ...base, status: "skipped", reason: `上游 ${deadDeps.join(",")} 失败，本步没有可用输入`, cost_ms: 0 });
+      emit({ type: "step_skipped", step_id: step.id, tool: step.tool, reason: `上游 ${deadDeps.join(",")} 失败` });
+      continue;
+    }
+
+    let args;
+    try {
+      args = bindArgs(step.args, outputs);
+    } catch (e) {
+      failed.add(step.id);
+      const err = failEnvelope(ERR.ARG, `参数绑定失败：${e.message}`, "上游产出里没有这个字段，检查计划里的 @ 引用");
+      trace.push({ ...base, status: "failed", error: err.error, cost_ms: 0 });
+      emit({ type: "step_failed", step_id: step.id, tool: step.tool, error: err.error });
+      continue;
+    }
+
+    // 🔴 纵深防御：即使调用方漏了预览，写操作没确认也不许执行。
+    if (step.needs_confirmation) {
+      failed.add(step.id);
+      const err = failEnvelope(ERR.RULE, `${step.tool} 是写操作，未确认不执行`, "先给用户看预览，确认后带 confirm:true 重跑").error;
+      trace.push({ ...base, status: "blocked", error: err, cost_ms: 0 });
+      emit({ type: "step_blocked", step_id: step.id, tool: step.tool, reason: "写操作未确认" });
+      continue;
+    }
+
+    emit({ type: "step_start", step_id: step.id, tool: step.tool, why: step.why });
+
+    // 🔴 invoke 的契约是"永不抛"，但边界上仍然兜一层：第三方/替身注册表真抛了，
+    //    也不能让整次运行 500 —— 转成 tool_error 至少还留得下 trace。
+    const safeInvoke = async (name, a) => {
+      try {
+        return await registry.invoke(name, a, { now });
+      } catch (e) {
+        return failEnvelope(ERR.TOOL, `${name} 执行失败：${e && e.message ? e.message : e}`, "工具内部错误，最多重试 1 次。");
+      }
+    };
+    let env = await safeInvoke(step.tool, args);
+    let retried = 0;
+    while (!env.ok && RETRYABLE.has(env.error.code) && retried < maxRetry) {
+      retried++;
+      emit({ type: "step_retry", step_id: step.id, tool: step.tool, attempt: retried });
+      env = await safeInvoke(step.tool, args);
+    }
+
+    // 降级：同类、且**没有任何下游依赖它的产出**（否则替身的数据形状不同，下游会炸）。
+    let degradedTo = null;
+    const hasDownstream = steps.some((o) => o.deps.includes(step.id));
+    if (!env.ok && allowDegrade && desc && desc.equiv_class !== EQUIV.CONTROL && !hasDownstream) {
+      const cands = registry.candidatesOf(desc.equiv_class, MAX_DEGRADE_TRIES + 1)
+        .filter((n) => n !== step.tool);
+      for (const cand of cands.slice(0, MAX_DEGRADE_TRIES)) {
+        const cd = registry.describe().find((t) => t.name === cand);
+        if (!cd) continue;
+        const bad = validateArgs(cd.inputSchema, args);
+        if (bad.length) continue; // 参数对不上就不试 —— 硬塞参数等于制造第二个错误
+        const alt = await safeInvoke(cand, args);
+        if (alt.ok) {
+          env = alt;
+          degradedTo = cand;
+          emit({ type: "step_degraded", step_id: step.id, from: step.tool, to: cand, reason: "原工具失败，同类替身接管" });
+          break;
+        }
+      }
+    }
+
+    if (env.ok) {
+      outputs[step.id] = env.data;
+      mergeEvidence(evidence, env.evidence);
+      trace.push({
+        ...base, status: degradedTo ? "degraded" : "ok",
+        degraded_to: degradedTo, confidence: env.confidence, cost_ms: env.cost_ms,
+      });
+      emit({
+        type: "step_ok", step_id: step.id, tool: degradedTo || step.tool, degraded_from: degradedTo ? step.tool : null,
+        cost_ms: env.cost_ms, confidence: env.confidence,
+      });
+      if (desc && desc.equiv_class === EQUIV.CONTROL) {
+        // 反问是终点：拿到问题就停，等用户回答后由调用方决定是否重规划。
+        awaiting = { step_id: step.id, ...env.data };
+        emit({ type: "awaiting_user", step_id: step.id, question: env.data && env.data.question });
+        break;
+      }
+      continue;
+    }
+
+    failed.add(step.id);
+    trace.push({ ...base, status: "failed", error: env, cost_ms: env.cost_ms, retried });
+    emit({ type: "step_failed", step_id: step.id, tool: step.tool, error: env.error && env.error.message });
+  }
+
+  const okCount = trace.filter((t) => t.status === "ok" || t.status === "degraded").length;
+  const failedCount = trace.filter((t) => t.status === "failed" || t.status === "skipped").length;
+  // 置信度：只在"全部步骤都成功且每个都给了置信度"时才算，
+  // 有一步没给就返回 null —— 平均一个"不知道"进去只会得到假的确定感。
+  const confs = trace.filter((t) => t.status === "ok" || t.status === "degraded").map((t) => t.confidence);
+  const confidence = okCount > 0 && confs.every((c) => typeof c === "number")
+    ? Math.round((confs.reduce((a, b) => a + b, 0) / confs.length) * 1000) / 1000
+    : null;
+
+  const result = {
+    ok: failedCount === 0,
+    steps: trace,
+    outputs,
+    evidence,
+    confidence,
+    cost_ms: Math.max(0, now() - t0),
+    awaiting_user: awaiting,
+    error: failedCount === 0 ? null : failEnvelope(
+      ERR.TOOL,
+      `${failedCount} 个步骤未产出（${trace.filter((t) => t.status === "failed").map((t) => t.id).join(",") || "被跳过"}）`,
+      "看 steps 里每步的 error；不要在缺数据的情况下给结论",
+    ).error,
+  };
+  emit({ type: "done", ok: result.ok, cost_ms: result.cost_ms, confidence });
+  return result;
+}
+````
+
+#### `agent/critic.mjs`
+
+> Critic：任务级 rubric + 9 类检查（失败 / 跳过 / 步数不足 / 禁用工具 / 无证据 / 缺字段 / 置信度 / 空跑），归因到 `cause_class` 并给有界 `fix_ops`；规则拦截只上报、不给绕过
+>
+> 246 行｜11.2 KB｜sha256:61c9699c91
+
+````javascript
+/**
+ * Critic：跑完之后**自己给自己挑毛病**，并给出下一步能执行的动作。
+ *
+ * 为什么需要它：Executor 只知道"这一步成功了"，不知道"这次整体交付是否成立"。
+ * 典型失败是**所有步骤都 ok、结论却不能用**：
+ *   · 质检跑完了，但证据一条都没有 → 用户没法核验；
+ *   · 覆盖度跑完了，但 top30 全是自家词 → 结论是"没漏"，其实是没比；
+ *   · 计划里少了本该有的一步 → 少了判断，不是少了数据。
+ * 这些都不该让用户自己发现。
+ *
+ * 三条设计约束：
+ *   1. **纯函数**。不调模型、不写盘、不 fetch —— 所有断言都能在 Node 里直接跑。
+ *      "让模型当裁判"会把不确定性叠到最后一层，评测就没法复现。
+ *   2. **只报能定位的问题**。每条 failed_check 必须带 `step_id` 或 `check` 名，
+ *      说"结果不太好"等于没说。
+ *   3. **fix_ops 有界且可执行**。最多 3 条，每条都是 Planner/Executor 真认识的指令；
+ *      给不出动作就明说 `none`，不假装能修。
+ *
+ * 🔴 本文件不许 import 任何会写盘的模块。
+ */
+
+/** 失败原因分类。评测报表按这个维度聚合，所以**新增值要谨慎**（历史数据会断档）。 */
+export const CAUSE = Object.freeze({
+  /** 计划本身不合法：幻觉工具、成环、超步数 */
+  PLAN: "plan_invalid",
+  /** 参数/绑定不对：缺必填、类型错、@ 引用取不到 */
+  ARG: "arg_mismatch",
+  /** 工具内部失败：抛异常、超时 */
+  TOOL: "tool_error",
+  /** 上游没产出，下游被迫跳过 */
+  DATA: "upstream_missing",
+  /** 规则拦截：合规/白名单不通过（不是 bug，是设计） */
+  RULE: "rule_blocked",
+  /** 模型输出不合规（JSON 坏、字段缺） */
+  MODEL: "model_output",
+  /** 跑通了，但产出不满足任务要求（缺证据/缺字段/样本太少） */
+  QUALITY: "quality_gap",
+  /** 没发现问题 */
+  NONE: "none",
+});
+
+/** 单次 critique 最多给几条修复动作。多了执行不完，也没人看得懂。 */
+export const MAX_FIX_OPS = 3;
+
+/** 证据少于这个数就算"没证据"。1 条证据撑不起一个结论。 */
+export const MIN_EVIDENCE = 1;
+
+/* ─────────────────────── 任务级 rubric ─────────────────────── */
+
+/**
+ * 从"用户要什么"推出"这次交付要满足什么"。
+ * 只做**能从 plan/result 里验证**的条目；验证不了的（比如"文案写得好不好"）不写进来，
+ * 否则 Critic 会开始编结论。
+ *
+ * @param {{goal:string, plan?:object, expect?:object}} task
+ * @returns {{require_evidence:boolean, min_steps:number, require_fields:string[],
+ *            min_confidence:number|null, forbid_tools:string[]}}
+ */
+export function buildRubric(task = {}) {
+  const goal = String(task.goal || "");
+  const expect = task.expect && typeof task.expect === "object" ? task.expect : {};
+
+  // 判断类需求必须有证据；纯出图/出词的"生成类"不强制（它们产出的是素材，不是结论）。
+  const judgement = /质检|检查|合规|覆盖|漏|风险|审|判断|lint|check/i.test(goal);
+  // 默认要求：判断类至少 2 步（先读后判），生成类 1 步即可。
+  const minSteps = Number.isFinite(expect.min_steps) ? Number(expect.min_steps) : (judgement ? 2 : 1);
+
+  return {
+    require_evidence: expect.require_evidence === undefined ? judgement : Boolean(expect.require_evidence),
+    min_steps: Math.max(0, minSteps),
+    require_fields: Array.isArray(expect.require_fields) ? expect.require_fields.filter((x) => typeof x === "string") : [],
+    // 阈值不给默认值：没要求就是 null，避免"0.5 分也算过"的假标准。
+    min_confidence: Number.isFinite(expect.min_confidence) ? Number(expect.min_confidence) : null,
+    forbid_tools: Array.isArray(expect.forbid_tools) ? expect.forbid_tools.filter((x) => typeof x === "string") : [],
+  };
+}
+
+/* ─────────────────────── 判定 ─────────────────────── */
+
+/** 错误码 → 原因分类。映射表比一堆 if 好查，也方便评测按类聚合。 */
+function causeOf(code) {
+  switch (code) {
+    case "arg_error": return CAUSE.ARG;
+    case "tool_error": return CAUSE.TOOL;
+    case "model_timeout": return CAUSE.TOOL;
+    case "rule_blocked": return CAUSE.RULE;
+    case "tool_not_found": return CAUSE.PLAN;
+    default: return CAUSE.TOOL;
+  }
+}
+
+/** 深层取字段，支持 `a.b.0.c`；取不到返回 undefined。 */
+function pick(obj, path) {
+  let cur = obj;
+  for (const seg of String(path).split(".")) {
+    if (cur === null || cur === undefined) return undefined;
+    cur = cur[seg];
+  }
+  return cur;
+}
+
+/**
+ * 评审一次执行结果。
+ *
+ * @param {object} result runPlan 的返回值
+ * @param {object} opts
+ * @param {object} [opts.rubric] 不给就用 buildRubric({goal})
+ * @param {object} [opts.plan] 用来查"本该有几步""有没有被禁止的工具"
+ * @param {object} [opts.registry] 用来判断有没有同类替身可换
+ * @param {string} [opts.goal]
+ * @param {number} [opts.replanCount] 已经重规划过几次（用于有界重规划）
+ * @returns {{ok:boolean, cause_class:string, failed_checks:Array, fix_ops:Array,
+ *            summary:string, stats:object}}
+ */
+export function critique(result, { rubric, plan, registry, goal = "", replanCount = 0 } = {}) {
+  const r = result && typeof result === "object" ? result : {};
+  const steps = Array.isArray(r.steps) ? r.steps : [];
+  const rb = rubric || buildRubric({ goal });
+  const failed_checks = [];
+  const fix_ops = [];
+  const add = (check, severity, detail, stepId = null) => {
+    failed_checks.push({ check, severity, detail: String(detail || ""), step_id: stepId });
+  };
+
+  const failed = steps.filter((s) => s.status === "failed");
+  const skipped = steps.filter((s) => s.status === "skipped");
+  const okSteps = steps.filter((s) => s.status === "ok" || s.status === "degraded");
+  const evidence = Array.isArray(r.evidence) ? r.evidence : [];
+
+  /* 1. 硬失败：有步骤挂了 */
+  for (const s of failed) {
+    const code = s.error && s.error.code ? s.error.code : "tool_error";
+    add("step_failed", "P", s.error && s.error.message ? s.error.message : `${s.tool} 未产出`, s.id);
+    if (code === "arg_error") {
+      // 绑定/参数错：不是换工具能解决的，必须改参数或补上游字段。
+      fix_ops.push({ op: "supply_arg", step_id: s.id, tool: s.tool, reason: "参数或 @ 引用不可用" });
+    } else if (code === "rule_blocked") {
+      // 规则拦截是设计，不是故障 —— 明确不给"绕过"的动作。
+      fix_ops.push({ op: "report_blocked", step_id: s.id, tool: s.tool, reason: "规则拦截，不重试" });
+    } else {
+      const desc = registry && registry.has(s.tool) ? registry.describe().find((t) => t.name === s.tool) : null;
+      const alts = desc && registry ? registry.candidatesOf(desc.equiv_class, 5).filter((n) => n !== s.tool) : [];
+      fix_ops.push(alts.length
+        ? { op: "switch_tool", step_id: s.id, from: s.tool, to: alts[0], reason: "同类替身可用" }
+        : { op: "retry_step", step_id: s.id, tool: s.tool, reason: "无同类替身，只能重试一次" });
+    }
+  }
+
+  /* 2. 连带跳过：上游挂了才跳，别重复报 */
+  for (const s of skipped) {
+    add("step_skipped", "P", s.reason || "上游未产出", s.id);
+  }
+
+  /* 3. 计划层面：步数不够 / 用了禁止的工具 */
+  const planSteps = plan && Array.isArray(plan.steps) ? plan.steps : steps;
+  if (rb.min_steps && planSteps.length < rb.min_steps) {
+    add("too_few_steps", "P", `只有 ${planSteps.length} 步，判断类任务至少要 ${rb.min_steps} 步（少了判断，不是少了数据）`);
+    fix_ops.push({ op: "replan", reason: "步骤不足，需要补一步判断" });
+  }
+  for (const t of rb.forbid_tools) {
+    if (planSteps.some((s) => s.tool === t)) {
+      add("forbidden_tool", "P", `计划里用了本任务禁止的工具：${t}`, null);
+      fix_ops.push({ op: "replan", reason: `去掉 ${t}` });
+    }
+  }
+
+  /* 4. 产出质量：证据 / 必填字段 / 置信度 */
+  if (rb.require_evidence && evidence.length < MIN_EVIDENCE) {
+    add("no_evidence", "P", "判断类任务一条证据都没有，结论无法核验");
+    // 没证据通常意味着"该跑的判断工具没跑"，不是重试能救的。
+    fix_ops.push({ op: "replan", reason: "缺证据，需要补一次带证据的判断" });
+  }
+  for (const f of rb.require_fields) {
+    const hit = Object.values(r.outputs || {}).some((v) => pick(v, f) !== undefined);
+    if (!hit) {
+      add("missing_field", "P", `所有步骤产出里都没有字段 ${f}`, null);
+      fix_ops.push({ op: "supply_arg", reason: `补 ${f} 的来源` });
+    }
+  }
+  if (rb.min_confidence !== null && (r.confidence === null || r.confidence === undefined)) {
+    // 置信度算不出来是**正常**的（工具没给），不当作缺陷；只在"要求了阈值"时提示。
+    add("confidence_missing", "C", "要求了置信度阈值，但本次没有可用的置信度");
+  } else if (rb.min_confidence !== null && r.confidence < rb.min_confidence) {
+    add("low_confidence", "C", `置信度 ${r.confidence} 低于要求 ${rb.min_confidence}`);
+  }
+
+  /* 5. 全部成功但一步都没跑（空计划）*/
+  if (!steps.length) {
+    add("empty_run", "P", "一步都没执行");
+    fix_ops.push({ op: "replan", reason: "计划为空" });
+  }
+
+  /* 归类：P 级优先；同级按"最靠前的原因"取，避免一次运行报出两个互斥原因 */
+  const pChecks = failed_checks.filter((c) => c.severity === "P");
+  let cause = CAUSE.NONE;
+  if (pChecks.length) {
+    if (failed.length) {
+      cause = causeOf(failed[0].error && failed[0].error.code);
+    } else if (skipped.length) {
+      cause = CAUSE.DATA;
+    } else if (pChecks.some((c) => c.check === "empty_run")) {
+      cause = CAUSE.PLAN;
+    } else if (pChecks.some((c) => c.check === "forbidden_tool")) {
+      // 用了本任务禁止的工具 = 违反约束，不是"数据不够"。
+      cause = CAUSE.RULE;
+    } else {
+      cause = CAUSE.QUALITY;
+    }
+  }
+
+  // 有界：重规划最多 1 次（与 executor 的 replan_count 对齐）。
+  const ops = dedupeOps(fix_ops).slice(0, MAX_FIX_OPS);
+  const bounded = replanCount >= 1 ? ops.filter((o) => o.op !== "replan") : ops;
+
+  const ok = pChecks.length === 0;
+  return {
+    ok,
+    cause_class: cause,
+    failed_checks,
+    fix_ops: bounded,
+    summary: ok
+      ? `通过：${okSteps.length} 步产出，证据 ${evidence.length} 条`
+      : `${pChecks.length} 项 P 级问题（${cause}）：${pChecks.map((c) => c.check).join("、")}`,
+    stats: {
+      steps: steps.length,
+      ok: okSteps.length,
+      failed: failed.length,
+      skipped: skipped.length,
+      degraded: steps.filter((s) => s.status === "degraded").length,
+      evidence: evidence.length,
+    },
+  };
+}
+
+/** 同一个 (op, step_id, to) 只留一条：Executor 不需要两份一样的指令。 */
+function dedupeOps(ops) {
+  const seen = new Set();
+  const out = [];
+  for (const o of ops) {
+    const k = `${o.op}|${o.step_id || ""}|${o.to || ""}|${o.reason || ""}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(o);
+  }
+  return out;
+}
+````
+
+#### `agent/loop.mjs`
+
+> 主循环：规划 → 执行 → 评审 →（最多 1 次）重规划；反问即暂停；写操作先给预览、确认后才执行；结论如实（不把 P 级问题包装成部分成功）
+>
+> 192 行｜9.0 KB｜sha256:aee41110d1
+
+````javascript
+/**
+ * Agent 主循环：规划 → 执行 → 评审 →（最多一次）重规划 → 交付。
+ *
+ * 为什么把循环单独放一个文件：server.mjs 只该做"收请求、发事件"，
+ * 而"失败之后要不要再来一次"是**业务判断**，必须能在 Node 里直接断言。
+ *
+ * 三条硬规则：
+ *   1. **重规划最多 1 次**（`MAX_REPLAN`）。第二次重规划通常意味着问题不在计划，
+ *      而在工具或数据 —— 再试只是把同一个失败跑第三遍，还多花一次模型额度。
+ *   2. **反问即暂停**。计划产出 `ask_user` 时立刻返回 `awaiting_user`，
+ *      不带答案就往下跑等于自己替用户编一个答案。
+ *   3. **Critic 说不过就如实说不过**。不把"有 P 级问题"包装成"部分成功"。
+ */
+
+import { plan as planTask, PROMPT_VERSION } from "./planner.mjs";
+import { runPlan } from "./executor.mjs";
+import { critique, buildRubric } from "./critic.mjs";
+
+/** 重规划上限。改这个值要同时改评测报表里的口径说明。 */
+export const MAX_REPLAN = 1;
+
+/**
+ * @param {object} p
+ * @param {string} p.goal
+ * @param {object} [p.ctx]
+ * @param {object} [p.answers] 上一轮反问的回答；给了就并进 ctx
+ * @param {object} [p.expect] 任务级 rubric 覆盖（评测用）
+ * @param {string} [p.sessionId]
+ * @param {string} [p.runId]
+ * @param {object} p.registry
+ * @param {(system:string,user:string)=>Promise<string>} [p.callModel]
+ * @param {object} [p.memory] createMemory 的实例；不给就不记
+ * @param {(ev:object)=>void} [p.onEvent]
+ * @param {()=>number} [p.now]
+ */
+export async function runAgent({
+  goal, ctx = {}, answers = null, expect = null, sessionId = "", runId = "", confirm = false,
+  registry, callModel, memory = null, onEvent, now = Date.now,
+}) {
+  const t0 = now();
+  const emit = (ev) => { try { if (typeof onEvent === "function") onEvent(ev); } catch { /* 事件坏了不该拖垮执行 */ } };
+  const g = String(goal || "").trim();
+  const baseCtx = { ...(ctx && typeof ctx === "object" ? ctx : {}) };
+  if (answers && typeof answers === "object") baseCtx.answers = answers;
+
+  const rubric = buildRubric({ goal: g, expect: expect || baseCtx.expect });
+
+  if (!g) {
+    return {
+      ok: false, stage: "plan", error: { code: "arg_error", message: "需求为空", hint: "说一句要做什么" },
+      plan: null, plan_source: "none", steps: [], outputs: {}, evidence: [],
+      confidence: null, awaiting_user: null, critique: null, replan_count: 0,
+      prompt_version: PROMPT_VERSION, cost_ms: Math.max(0, now() - t0),
+    };
+  }
+
+  let planCost = 0;
+  // 🔴 模型调用台账：初次规划 + 可能的重规划，两次都记（重规划也是真金白银的一次调用）。
+  const llmCalls = [];
+  let p = await planTask({ goal: g, ctx: baseCtx, registry, callModel, now });
+  planCost += p.cost_ms;
+  if (Array.isArray(p.llm_calls)) llmCalls.push(...p.llm_calls);
+
+  if (!p.ok) {
+    emit({ type: "plan_failed", problems: p.problems, source: p.source });
+    const out = {
+      ok: false, stage: "plan", plan: null, plan_source: p.source, steps: [], outputs: {},
+      evidence: [], confidence: null, awaiting_user: null, replan_count: 0,
+      critique: { ok: false, cause_class: "plan_invalid", failed_checks: p.problems.map((x) => ({ check: "plan_invalid", severity: "P", detail: x, step_id: null })), fix_ops: [], summary: "计划没生成出来", stats: {} },
+      prompt_version: PROMPT_VERSION,
+      // problems 单独给一份：界面要按条展示，比从 error.message 里切分靠谱。
+      problems: p.problems.slice(),
+      error: { code: "arg_error", message: p.problems.join("；"), hint: "把需求说具体一点，或在设置里配置 AI 模型" },
+      cost_ms: Math.max(0, now() - t0),
+    };
+    if (memory && runId) {
+      try {
+        // 🔴 规划失败也要落决策轨迹：失败的原因本身就是最值得复盘的东西。
+        memory.recordRun({
+          runId, goal: g, planSource: p.source, promptVersion: PROMPT_VERSION, ok: false,
+          steps: [], evidence: [], confidence: null, costMs: out.cost_ms, cause: "plan_invalid",
+          decisions: (p.problems || []).slice(0, 10),
+          llmCalls,
+        });
+      } catch { /* 记忆失败不影响主流程 */ }
+    }
+    return out;
+  }
+
+  emit({ type: "plan_ready", plan: p.plan, source: p.source, fallback_reason: p.fallback_reason, cost_ms: p.cost_ms });
+
+  // 写操作预览：先把"要动什么"摊开给用户看，确认了再执行。
+  // confirm=true 时把计划里所有步骤标成已确认（用户在界面上点过一次）。
+  const writeSteps = (p.plan.steps || []).filter((st) => st.needs_confirmation);
+  if (writeSteps.length && !confirm) {
+    const preview = writeSteps.map((st) => ({ id: st.id, tool: st.tool, args: st.args }));
+    emit({ type: "awaiting_confirmation", steps: preview });
+    // 🔴 预览也必须发 run_done：SSE 里没有终止事件，前端就只能停在"规划中…"，
+    //    用户既看不到"在等你确认"，也没有可点的按钮 —— 功能等于没做。
+    emit({ type: "run_done", ok: true, stage: "awaiting_confirmation", cause: "none", awaiting_confirmation: true, preview_count: preview.length, replan_count: 0, confidence: null, evidence_count: 0, cost_ms: Math.max(0, now() - t0) });
+    return {
+      ok: true, stage: "awaiting_confirmation", plan: p.plan, plan_source: p.source,
+      fallback_reason: p.fallback_reason, steps: [], outputs: {}, evidence: [],
+      confidence: null, awaiting_user: null, replan_count: 0,
+      preview,
+      critique: { ok: true, cause_class: "none", failed_checks: [], fix_ops: [], summary: `有 ${writeSteps.length} 个写操作等你确认`, stats: {} },
+      prompt_version: PROMPT_VERSION,
+      error: null, cost_ms: Math.max(0, now() - t0),
+    };
+  }
+
+  // 用户已确认：把标记落到计划上，executor 才肯执行写操作。
+  if (confirm) {
+    p = { ...p, plan: { ...p.plan, steps: p.plan.steps.map((st) => ({ ...st, confirmed: true, needs_confirmation: false })) } };
+  }
+
+  let result = await runPlan(p.plan, { registry, ctx: baseCtx, onEvent });
+  let c = critique(result, { rubric, plan: p.plan, registry, goal: g, replanCount: 0 });
+  let replanCount = 0;
+
+  // 有界重规划：只在 Critic 明确给了 replan 动作时才做。
+  const wantsReplan = c.fix_ops.some((o) => o.op === "replan");
+  if (!c.ok && wantsReplan && replanCount < MAX_REPLAN) {
+    replanCount++;
+    emit({ type: "replan", attempt: replanCount, cause: c.cause_class, problems: c.failed_checks.map((x) => x.detail) });
+    // 把问题带进 prompt：不带的话模型会原样再生成一遍同样的计划。
+    const p2 = await planTask({
+      goal: g,
+      ctx: { ...baseCtx, prior_problems: c.failed_checks.map((x) => x.detail) },
+      registry, callModel, now,
+    });
+    planCost += p2.cost_ms;
+    if (Array.isArray(p2.llm_calls)) llmCalls.push(...p2.llm_calls);
+    if (p2.ok) {
+      p = p2;
+      result = await runPlan(p.plan, { registry, ctx: baseCtx, onEvent });
+      c = critique(result, { rubric, plan: p.plan, registry, goal: g, replanCount });
+    }
+  }
+
+  const out = {
+    ok: result.ok && c.ok,
+    stage: result.awaiting_user ? "awaiting_user" : "run",
+    plan: p.plan,
+    plan_source: p.source,
+    fallback_reason: p.fallback_reason,
+    steps: result.steps,
+    outputs: result.outputs,
+    evidence: result.evidence,
+    confidence: result.confidence,
+    awaiting_user: result.awaiting_user,
+    critique: c,
+    replan_count: replanCount,
+    prompt_version: PROMPT_VERSION,
+    error: result.error || (c.ok ? null : { code: "quality_gap", message: c.summary, hint: "看 critique.failed_checks" }),
+    cost_ms: planCost + result.cost_ms,
+  };
+
+  if (memory) {
+    try {
+      if (runId) {
+        // 🔴 决策轨迹 = 计划里每一步的「为什么」+ Critic 的归因。
+        //    两者都是**判断**的产物：前者说明"打算怎么做"，后者说明"结果差在哪"。
+        //    少了 why 就只剩"做了什么"，复盘时看不出它在哪一步判断错了。
+        const decisions = [];
+        for (const st of (p.plan?.steps || [])) {
+          if (st?.why) decisions.push(String(st.why));
+        }
+        if (c?.cause_class && c.cause_class !== "none") decisions.push(`归因：${c.cause_class}`);
+        memory.recordRun({
+          runId, goal: g, planSource: p.source, promptVersion: PROMPT_VERSION,
+          ok: out.ok, steps: out.steps, evidence: out.evidence,
+          confidence: out.confidence, costMs: out.cost_ms, cause: c.cause_class,
+          decisions,
+          llmCalls,
+        });
+      }
+      if (sessionId) {
+        // 答案进会话：下一轮再问同一件事时不必让用户重说。
+        memory.appendTurn(sessionId, { goal: g, answers, runId: runId || null, ok: out.ok });
+      }
+    } catch { /* 记忆失败不影响主流程 */ }
+  }
+
+  emit({
+    type: "run_done", ok: out.ok, stage: out.stage, cause: c.cause_class,
+    replan_count: replanCount, confidence: out.confidence,
+    evidence_count: out.evidence.length, awaiting_user: out.awaiting_user,
+    cost_ms: out.cost_ms,
+  });
+  return out;
+}
+````
+
+#### `agent/memory.mjs`
+
+> 三库记忆（run / session / pref），落盘 `data/agent/memory.json`（tmp + rename 原子替换）。`forScoring()` **故意不返回 prefs**，让「偏好不进分数」可被断言
+>
+> 263 行｜11.9 KB｜sha256:4c7ee8e1e2
+
+````javascript
+/**
+ * 记忆层：三层各管一件事，**绝不混用**。
+ *
+ *   run     一次运行的快照（计划、每步状态、产出摘要）—— 供断线续跑与复盘
+ *   session 同一会话的多轮（用户说过什么、答过什么）—— 供"反问之后接着做"
+ *   pref    用户偏好（常用站点/类目/语种）—— 只影响默认值，**不进任何分数**
+ *
+ * 🔴 历史兼容（零迁移、零回填）：
+ *    run 里后加的两个字段（`decisions` 决策轨迹、`llm_calls` 模型调用台账）
+ *    在旧记录里根本不存在。读侧一律用 `run.decisions ?? []` / `run.llm_calls ?? []`，
+ *    **不回写历史文件** —— 回写就等于"为了迁就新代码去改旧事实"，那是另一种说谎。
+ *    同样地，旧记录的 steps 里没有 `why`，读侧用 `step.why ?? ""`。
+ *
+ * 为什么要把 pref 单独拎出来并写死"不进分数"：
+ *   偏好是"用户习惯"，不是"结果好坏"。一旦让它进置信度或评测指标，
+ *   同一个结果会因为"这人常用 de 站"而拿到不同分数 —— 指标立刻失去可比性。
+ *
+ * 为什么不是数据库：这是本地优先项目，一条 JSON 够用；引入 sqlite 会让
+ * "双击就能跑"变成"先装依赖"。上限也写死：run 20 条、session 20 轮、pref 50 键，
+ * 超了丢最旧的 —— 宁可少记，不要无界增长。
+ *
+ * 🔴 落盘只在 `createMemory` 里发生；核心逻辑 `createMemoryCore` 不碰 fs，
+ *    所以自检可以直接注入一个内存 store，不产生任何文件。
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+
+export const LIMITS = Object.freeze({ runs: 20, turns: 20, prefs: 50, imageCalls: 100 });
+
+/* ─────────────────────── 纯逻辑核心（可注入） ─────────────────────── */
+
+/**
+ * @param {{load:()=>object, save:(state:object)=>void, now?:()=>number}} io
+ */
+export function createMemoryCore({ load, save, now = Date.now }) {
+  const readState = () => {
+    const s = load();
+    return s && typeof s === "object" ? s : {};
+  };
+  const writeState = (s) => save(s);
+
+  /** 只留复盘需要的字段：不要把整份 outputs 存下来（可能很大，且含业务数据）。 */
+  function recordRun({ runId, goal, planSource, promptVersion, ok, steps, evidence, confidence, costMs, cause, decisions, llmCalls }) {
+    if (!runId) throw new Error("recordRun 需要 runId");
+    const s = readState();
+    const runs = Array.isArray(s.runs) ? s.runs : [];
+    const item = {
+      run_id: String(runId),
+      ts: now(),
+      goal: String(goal || "").slice(0, 200),
+      plan_source: planSource || "unknown",
+      prompt_version: promptVersion || "",
+      ok: Boolean(ok),
+      cause: cause || "none",
+      // 每步只留"是什么、成没成、为什么、多久"，不留产出内容。
+      // 🔴 `why` 是决策轨迹的**最小单位**：executor 的 trace 里本来就有（step.why），
+      //    这里以前只挑了 5 个字段把它丢了 —— 于是落盘之后完全看不出"为什么这么做"，
+      //    复盘只剩"做了什么"。补上，但**限量**（每条截断），与 evidence_count
+      //    「只留数量不留内容」是同一种克制。
+      steps: (Array.isArray(steps) ? steps : []).map((x) => ({
+        id: x.id, tool: x.tool, status: x.status,
+        why: String(x.why || "").slice(0, 120),
+        degraded_to: x.degraded_to || null, cost_ms: Number(x.cost_ms) || 0,
+      })),
+      // 🔴 决策轨迹：**限量**（≤10 条 / 每条 ≤120 字）。
+      //    为什么要留：一次 Agent 运行往往有好几个"为什么走这条路"的判断，
+      //    落盘后能复盘"它在哪儿判断错了"。为什么不留更多：记忆文件是**长期**存的，
+      //    无限量写入会让它变成日志，而不是记忆。
+      decisions: (Array.isArray(decisions) ? decisions : [])
+        .map((d) => String(d || "").trim().slice(0, 120))
+        .filter(Boolean)
+        .slice(0, 10),
+      // 🔴 模型调用台账：上游返的 usage **原样存**，没返就 null。
+      //    不许估算 token/成本 —— 估算值一旦落盘就成了"账目"，比没有账目更坏。
+      llm_calls: (Array.isArray(llmCalls) ? llmCalls : []).map((c) => ({
+        model: c?.model || null,
+        usage: c?.usage ?? null,
+        durationMs: Number(c?.durationMs) || 0,
+      })),
+      evidence_count: Array.isArray(evidence) ? evidence.length : 0,
+      confidence: typeof confidence === "number" ? confidence : null,
+      cost_ms: Number(costMs) || 0,
+    };
+    const next = [item, ...runs.filter((r) => r.run_id !== item.run_id)].slice(0, LIMITS.runs);
+    writeState({ ...s, runs: next });
+    return item;
+  }
+
+  /**
+   * 读侧归一化：旧 run 里根本没有 `decisions` / `llm_calls` / `steps.why`
+   * （这三个字段是后加的）。
+   *
+   * 🔴 归一化只发生在**读的时候**，**不回写文件** ——
+   *    回写等于"为了迁就新代码去改旧事实"，那是另一种说谎。
+   *    代价是每次读多一层 map（run 最多 20 条 × 步骤十几条），换来的是
+   *    "旧记忆文件永远不用动"这条硬约束。
+   */
+  function normalizeRun(r) {
+    if (!r || typeof r !== "object") return r;
+    return {
+      ...r,
+      steps: Array.isArray(r.steps)
+        ? r.steps.map((s) => (s && typeof s === "object" ? { ...s, why: typeof s.why === "string" ? s.why : "" } : s))
+        : [],
+      decisions: Array.isArray(r.decisions) ? r.decisions : [],
+      llm_calls: Array.isArray(r.llm_calls) ? r.llm_calls : [],
+    };
+  }
+
+  function getRun(runId) {
+    const runs = readState().runs;
+    if (!Array.isArray(runs)) return null;
+    const hit = runs.find((r) => r.run_id === runId);
+    return hit ? normalizeRun(hit) : null;
+  }
+
+  function listRuns(limit = LIMITS.runs) {
+    const runs = readState().runs;
+    return Array.isArray(runs) ? runs.slice(0, Math.max(1, limit)).map(normalizeRun) : [];
+  }
+
+  /**
+   * 出图台账：**每次真的调了一次生图上游**就记一条。
+   *
+   * 🔴 为什么单独一本账，不塞进 run：出图走的是 `/api/chat`，**不产生 run**。
+   *    硬塞进 run 只能造出"半条记录"（有成本没计划、有耗时没步骤），
+   *    以后按 run 统计就会得到一堆残废行。账目要能对得上，就不能凑。
+   *
+   * 字段全部是**测量值或 null**，没有估算：
+   *   mode       txt2img / img2img（如实标，被拒时是 txt2img）
+   *   cost       上游给了就照实给；没给就是 null（**不写 0**）
+   *   elapsedMs  本地计时
+   *   ratio/size 实际请求的画幅
+   *   ok/failed  失败也要记 —— 失败的那次同样烧了额度或至少烧了时间
+   */
+  function recordImageCall({ mode, cost = null, elapsedMs = 0, ratio = "", size = "", ok = true, error = "" } = {}) {
+    const s = readState();
+    const prev = Array.isArray(s.image_calls) ? s.image_calls : [];
+    const item = {
+      ts: now(),
+      mode: mode === "img2img" ? "img2img" : "txt2img",
+      cost: typeof cost === "number" && Number.isFinite(cost) ? cost : null,
+      elapsed_ms: Math.max(0, Math.round(Number(elapsedMs) || 0)),
+      ratio: String(ratio || "").slice(0, 12),
+      size: String(size || "").slice(0, 20),
+      ok: Boolean(ok),
+      error: String(error || "").slice(0, 160),
+    };
+    // 环形缓冲：只留最近 N 条，不做无界增长（与 runs 同一套克制）
+    writeState({ ...s, image_calls: [item, ...prev].slice(0, LIMITS.imageCalls) });
+    return item;
+  }
+
+  function listImageCalls(limit = LIMITS.imageCalls) {
+    const arr = readState().image_calls;
+    return Array.isArray(arr) ? arr.slice(0, Math.max(1, limit)) : [];
+  }
+
+  /** 追加一轮会话。答案也存 —— 否则反问之后再问一遍用户，就是没记住。 */
+  function appendTurn(sessionId, turn) {
+    if (!sessionId) throw new Error("appendTurn 需要 sessionId");
+    const s = readState();
+    const sessions = s.sessions && typeof s.sessions === "object" ? s.sessions : {};
+    const prev = Array.isArray(sessions[sessionId]) ? sessions[sessionId] : [];
+    const item = {
+      ts: now(),
+      goal: String(turn.goal || "").slice(0, 200),
+      answers: turn.answers && typeof turn.answers === "object" ? turn.answers : null,
+      run_id: turn.runId || null,
+      ok: turn.ok === undefined ? null : Boolean(turn.ok),
+    };
+    sessions[sessionId] = [...prev, item].slice(-LIMITS.turns);
+    writeState({ ...s, sessions });
+    return item;
+  }
+
+  function getSession(sessionId) {
+    const sessions = readState().sessions;
+    const t = sessions && typeof sessions === "object" ? sessions[sessionId] : null;
+    return Array.isArray(t) ? t : [];
+  }
+
+  /** 从会话里取出最近一次答案：多轮反问靠它续上，而不是让用户重说一遍。 */
+  function lastAnswers(sessionId) {
+    const turns = getSession(sessionId);
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (turns[i].answers) return turns[i].answers;
+    }
+    return null;
+  }
+
+  function setPref(key, value) {
+    const k = String(key || "").slice(0, 40);
+    if (!k) throw new Error("setPref 需要 key");
+    const s = readState();
+    const prefs = s.prefs && typeof s.prefs === "object" ? s.prefs : {};
+    const next = { ...prefs, [k]: value };
+    const keys = Object.keys(next);
+    if (keys.length > LIMITS.prefs) {
+      // 丢最旧的：pref 里带 ts，没有 ts 的按插入顺序。
+      keys.sort((a, b) => (Number(next[a]?.ts) || 0) - (Number(next[b]?.ts) || 0));
+      for (const old of keys.slice(0, keys.length - LIMITS.prefs)) delete next[old];
+    }
+    writeState({ ...s, prefs: next });
+    return next[k];
+  }
+
+  function getPrefs() {
+    const p = readState().prefs;
+    return p && typeof p === "object" ? p : {};
+  }
+
+  /**
+   * 给评分/评测用的输入：**只有事实，没有偏好**。
+   * 这个函数存在的意义是让"偏好不进分数"变成一条可被断言的实现约束，
+   * 而不是一句写在文档里的口号。
+   */
+  function forScoring() {
+    const s = readState();
+    return {
+      runs: Array.isArray(s.runs) ? s.runs.map(normalizeRun) : [],
+      sessions: s.sessions && typeof s.sessions === "object" ? s.sessions : {},
+      // 注意：这里**故意**不返回 prefs。
+    };
+  }
+
+  function clear() {
+    writeState({});
+  }
+
+  return { recordRun, getRun, listRuns, appendTurn, getSession, lastAnswers, setPref, getPrefs, forScoring, clear, recordImageCall, listImageCalls };
+}
+
+/* ─────────────────────── 落盘适配器 ─────────────────────── */
+
+/**
+ * @param {{dir:string}} p dir 必须由调用方给（服务端给 data/agent，自检给临时目录）。
+ *   🔴 不给默认值：默认值会让人在自检里"不小心写到真实数据"。
+ */
+export function createMemory({ dir, now = Date.now } = {}) {
+  if (!dir) throw new Error("createMemory 需要 dir（自检请用临时目录）");
+  const file = path.join(dir, "memory.json");
+
+  const load = () => {
+    try {
+      const raw = fs.readFileSync(file, "utf8");
+      const j = JSON.parse(raw);
+      return j && typeof j === "object" ? j : {};
+    } catch {
+      // 读坏/不存在都当空。**不抛** —— 记忆坏了不该让整个 Agent 起不来。
+      return {};
+    }
+  };
+  const save = (state) => {
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(state, null, 2), "utf8");
+    fs.renameSync(tmp, file);   // 原子替换：半个文件比没文件更难查
+  };
+
+  return { ...createMemoryCore({ load, save, now }), file };
+}
+````
+
+#### `agent/runlog.mjs`
+
+> 内存里的运行事件日志（8 次运行 × 400 事件），支持 SSE 断线按 `Last-Event-ID` 续传；未知 runId 返回 `null` 而不是空数组
+>
+> 55 行｜2.2 KB｜sha256:af811af73d
+
+````javascript
+/**
+ * 一次 Agent 运行的事件日志：给 SSE 断线续传用。
+ *
+ * 为什么需要它：`EventSource` 断线会自动重连，并带上 `Last-Event-ID`。
+ * 如果没有日志，重连后客户端要么收到重复事件（界面出现两条"步骤完成"），
+ * 要么从头再跑一遍（重复花额度、重复出网）。两种都不可接受。
+ *
+ * 取舍：
+ *   · **只在内存**。落盘会让"一次运行"变成需要清理的垃圾，而断线重连的时间窗只有几秒。
+ *   · **有上限**。保留最近 maxRuns 次、每次 maxEvents 条；超出的直接丢最旧的。
+ *     丢掉的事件重连时拿不到 —— 这是**有意的**：宁可少几条 trace，也不让内存无界增长。
+ *   · 事件号从 1 开始且单调递增，`since(id)` 返回**大于** id 的部分。
+ */
+
+export function createRunLog({ maxRuns = 8, maxEvents = 400 } = {}) {
+  /** @type {Map<string, {id:string, events:Array, done:boolean, next:number}>} */
+  const runs = new Map();
+
+  function open(runId) {
+    if (runs.has(runId)) return runs.get(runId);
+    const run = { id: runId, events: [], done: false, next: 1 };
+    runs.set(runId, run);
+    // 超上限就淘汰最旧的一次（Map 保持插入顺序）
+    while (runs.size > maxRuns) {
+      const oldest = runs.keys().next().value;
+      runs.delete(oldest);
+    }
+    return run;
+  }
+
+  /** 追加一条事件，返回带 seq 的副本（写入 SSE 的 id 字段）。 */
+  function append(runId, event) {
+    const run = open(runId);
+    const seq = run.next++;
+    const item = { seq, ...event };
+    run.events.push(item);
+    if (run.events.length > maxEvents) run.events.splice(0, run.events.length - maxEvents);
+    return item;
+  }
+
+  function close(runId) {
+    const run = runs.get(runId);
+    if (run) run.done = true;
+  }
+
+  /** 取 seq > lastId 的事件。lastId 为 0/空 = 全量。 */
+  function since(runId, lastId = 0) {
+    const run = runs.get(runId);
+    if (!run) return null; // null = 没有这次运行（可能已被淘汰），调用方要如实告诉客户端
+    const from = Number(lastId) || 0;
+    return { events: run.events.filter((e) => e.seq > from), done: run.done };
+  }
+
+  return { open, append, close, since, get size() { return runs.size; } };
+}
+````
+
+---
+
+### 4.4 tools/
 
 #### `tools/selftest.mjs`
 
-> 649 条断言：纯函数行为 + 源码级静态断言（28 条规则逐条的 fix、hits[].why/fix、覆盖度扩展向后兼容、CSV 往返、零 process.cwd()），不联网、不写盘
+> 764 条断言：纯函数行为 + 源码级静态断言（28 条规则逐条的 fix、hits[].why/fix、覆盖度扩展向后兼容、CSV 往返、零 process.cwd()），不联网、不写盘
 >
-> 5619 行｜328.7 KB｜sha256:07eb0a03ab
+> 6503 行｜390.6 KB｜sha256:9e17a549e2
 
 ````javascript
 #!/usr/bin/env node
@@ -24538,13 +29096,28 @@ import {
   scoreTemplate, TEMPLATE_ALIASES, CATEGORY_TEMPLATE_AFFINITY, TEMPLATE_FIGURE, figureForTemplate,
   RATIO_PIXELS, PIXEL_TO_RATIO, toRatioText,
   SYNC_CANVAS, syncCanvasFor, resolveSendSize,
+  // 2026-11 第一批（M1/M2/C2/C3）：图生图适用性、场景描述单一实现、出图路由、品类脆弱性。
+  buildImg2ImgScene, extractSceneWords, pickImageRoute, composerForRoute, fragilityOf, fragilityCheck,
+  CATEGORY_FRAGILITY, IMG2IMG_USAGE_CONTRAST,
+  // 🔴 第二批（A-1）：图生图尝试 = 跨端唯一的「图型能不能靠改原图做出来」判定。
+  composeImg2ImgAttempt,
+  // 🔴 别名导入：用来断言「orchestrator 里的 extractSubject 与 prompt-engine 的是同一个函数」
+  //    —— 真 re-export（同一引用）才说明没有复制第二份实现。
+  extractSubject as promptEngineExtractSubject,
 } from "../assets/prompt-engine.js";
+// 2026-11 第一批：per-template 图生图适用性表（M1）与失败模式反查表（C3）。
+// 🔴 两张表都是**纯数据 + 纯判定**，所以能直接 import 进 Node 里逐条核对 ——
+//    表里写"某护栏已存在"不算数，得真跑一遍那个护栏看它还在不在。
+import { IMG2IMG_FIT, img2imgFit } from "../assets/img2img-fit.js";
+import { FAILURE_MODES, guardExists, guardCoverage } from "../assets/failure-modes.js";
 import {
   mineKeywords, buildSearchTerms, lintListing, generateListingDraft, byteLength, LIMITS, RULES,
   PROMO_WORDS, BAD_SYMBOLS, CLAIM_WORDS, DISEASE_TERMS, PESTICIDE_CLAIMS, ENV_CLAIMS,
   SELF_EVIDENT_CLAIMS, CATEGORY_CLAIMS, findHtmlMarkers, matchWords,
   exportListingFields, exportFlatFileCsv, AMAZON_FIELDS, BENEFIT_WORDS_ZH, precheckForUpload,
   analyzeCoverage, hasTerm, FIELD_WEIGHT, normalizeCompetitors, compareCompetitors,
+  // 🔴 第二批（C5 路径②）：「不建议用的词」的理由是单一实现。
+  notRecommendedReason,
   STOPWORDS_BY_LANG, SITE_LANG, stopwordsFor, quantityText,
   // 2026-07-27 标题新规相关
   titleLimit, SUBJECTIVE_TITLE_WORDS, OFF_SITE_PATTERNS, SOFT_CONTACT_PATTERNS,
@@ -24562,7 +29135,7 @@ import {
   productToWorkbenchInput, diffSnapshots,
 } from "../assets/amazon.js";
 import { renderMarkdown, escapeHtml } from "../assets/md.js";
-import { extractSubject, runLocalTurn, parseRatio, isNegative, isGenerateIntent, isPackIntent, packPayload } from "../assets/orchestrator.js";
+import { extractSubject, runLocalTurn, parseRatio, isNegative, isGenerateIntent, isPackIntent, packPayload, formatUsageCost, hasUsageRow, normalizeDegraded, img2imgUsageEvent } from "../assets/orchestrator.js";
 import { probeCacheFresh, PROBE_TTL_MS, PROBE_TTL_FAIL_MS } from "../assets/api.js";
 import {
   buildZip, inspectZip, assertZipWithinLimits, MAX_ENTRIES, MAX_BYTES,
@@ -24884,6 +29457,16 @@ section("4. 品类识别与铁律 1（颜色 hex 化）");
 t("识别宠物品类", () => assert.equal(detectCategory("宠物自动喂食器 for cat").category, "pet"));
 t("识别电子品类", () => assert.equal(detectCategory("蓝牙耳机 earbud").category, "electronics"));
 t("未识别返回 null", () => assert.equal(detectCategory("qwerty").category, null));
+// 🔴 2026-12-07 修：`咖啡` 与 `杯` 平票时按对象顺序 food 先赢，咖啡杯被判成食品
+t("器皿不被内容物抢走品类：陶瓷咖啡杯 → home（不是 food）", () => {
+  assert.equal(detectCategory("陶瓷咖啡杯 350ml").category, "home");
+  assert.equal(detectCategory("不锈钢保温杯").category, "home");
+  assert.equal(detectCategory("茶壶").category, "home");
+});
+t("真食品仍然识别为 food（改词表没有把食品一起弄丢）", () => {
+  assert.equal(detectCategory("咖啡豆 500g").category, "food");
+  assert.equal(detectCategory("茶叶礼盒").category, "food");
+});
 t("形容词被换成 hex", () => {
   const r = hexify("白底 + 金色点缀 + 深绿色背景");
   assert.ok(r.text.includes("#FFFFFF"), "白底未换成 #FFFFFF");
@@ -25165,6 +29748,71 @@ const GOOD = {
 const goodRes = lintListing(GOOD, { brand: "Acme", primaryKeyword: "water bottle" });
 t("好 listing 硬规则全过", () => assert.equal(goodRes.summary.hitP, 0, JSON.stringify(goodRes.results.filter((r) => r.status === "命中" && r.level === "P"))));
 t("未命中的规则也被列出（不是只报错）", () => assert.equal(goodRes.results.length, RULES.length));
+
+/* ─── 10b. 28 条规则**逐条能触发**（2026-12-07 补）───
+ * 缺陷形态：规则存在、why/fix 齐全、id 也在，但判据正则改坏了 —— 它永远不命中，
+ * 而"不命中"在界面上和"通过"长得一模一样。原来只有 P2/P3/P6/P10 有触发测试，
+ * 其余 24 条属于"改坏了也不会红"。这里每条造一份**只踩这一条**的输入，逐条 t()。
+ */
+{
+  const TRIG_BASE = {
+    title: "Ceramic Coffee Mug 350ml Matte Glaze Handle for Office Home",
+    bullets: [
+      "MATTE GLAZE: 350ml ceramic body with a soft matte finish that resists fingerprints.",
+      "COMFORT HANDLE: Wide 12cm handle stays cool and fits adult hands with ease.",
+      "EASY CLEAN: Smooth interior releases coffee residue, dishwasher safe at 60C.",
+      "STACKABLE: 9cm base diameter nests in most cabinets without wobbling.",
+      "GIFT READY: Arrives in a 1-pack kraft box suitable for housewarming gifts.",
+    ],
+    searchTerms: "ceramic mug coffee cup office desk tea water",
+    highlights: "Stoneware body, matte glaze, 350ml, dishwasher safe",
+  };
+  const TRIG_CTX = { brand: "Acme", primaryKeyword: "ceramic coffee mug", lang: "en" };
+  const b0 = TRIG_BASE.bullets;
+  const TRIGGERS = [
+    ["P1", { ...TRIG_BASE, title: "Ceramic Coffee Mug " + "x".repeat(60) }, TRIG_CTX],
+    ["P2", { ...TRIG_BASE, title: "Best Seller Ceramic Coffee Mug 350ml" }, TRIG_CTX],
+    ["P3", { ...TRIG_BASE, title: "Ceramic Coffee Mug 350ml!!!" }, TRIG_CTX],
+    // P4 只在 70 < len <= 75 命中：74 字符，卡在"建议线之上、硬顶之下"
+    ["P4", { ...TRIG_BASE, title: "Ceramic Coffee Mug 350ml Matte Glaze Handle for Home Office Desk Daily Use" }, TRIG_CTX],
+    ["P5", { ...TRIG_BASE, title: "CERAMIC COFFEE MUG 350ML" }, TRIG_CTX],
+    ["P6", { ...TRIG_BASE, bullets: ["CURE ALL: this mug cures headaches.", ...b0.slice(1)] }, TRIG_CTX],
+    ["P7", { ...TRIG_BASE, bullets: ["A".repeat(510), ...b0.slice(1)] }, TRIG_CTX],
+    ["P8", { ...TRIG_BASE, bullets: ["Free shipping on every order of this mug.", ...b0.slice(1)] }, TRIG_CTX],
+    ["C9", { ...TRIG_BASE, bullets: ["made of ceramic and nothing else at all", ...b0.slice(1)] }, TRIG_CTX],
+    ["P10", { ...TRIG_BASE, searchTerms: "word ".repeat(60) }, TRIG_CTX],
+    ["P11", { ...TRIG_BASE, searchTerms: "acme ceramic mug coffee" }, TRIG_CTX],
+    ["P12", { ...TRIG_BASE, bullets: ["<b>Bold claim</b> about this mug 350ml.", ...b0.slice(1)] }, TRIG_CTX],
+    ["P13", { ...TRIG_BASE, highlights: "Stoneware body, matte glaze, 350ml, dishwasher safe, " + "y".repeat(80) }, TRIG_CTX],
+    ["P14", { ...TRIG_BASE, highlights: "Amazon's Choice stoneware body, 350ml" }, TRIG_CTX],
+    ["P15", { ...TRIG_BASE, bullets: ["Email us at shop@example.com for support on this 350ml mug.", ...b0.slice(1)] }, TRIG_CTX],
+    ["C1", { ...TRIG_BASE, title: "Premium Stoneware Drinking Vessel 350ml Matte Glaze" }, TRIG_CTX],
+    ["C2", { ...TRIG_BASE, title: "Ceramic Coffee Mug Matte Glaze Handle for Office Home" }, TRIG_CTX],
+    ["C3", { ...TRIG_BASE, bullets: ["ceramic body", "matte finish", "handle design", "dishwasher safe", "kraft box"] }, TRIG_CTX],
+    ["C4", { ...TRIG_BASE, bullets: ["SHORT: mug.", b0[1], b0[2], b0[3], b0[4]] }, TRIG_CTX],
+    ["C5", { ...TRIG_BASE, title: "Ceramic Coffee Mug Ceramic Cup Ceramic Mug 350ml" }, TRIG_CTX],
+    ["C6", { ...TRIG_BASE, bullets: ["NICE: looks good on the desk.", "GREAT: feels good in the hand.", "LOVELY: nice colour.", "SUPERB: lovely shape.", "WONDERFUL: very nice."] }, TRIG_CTX],
+    ["C7", { ...TRIG_BASE, title: "Ceramic Coffee Mug 350ml @#%^* Glaze" }, TRIG_CTX],
+    ["C8", { ...TRIG_BASE, bullets: ["ECO-FRIENDLY: made with a low-impact glaze, 350ml.", ...b0.slice(1)] }, TRIG_CTX],
+    ["C10", { ...TRIG_BASE, highlights: "" }, TRIG_CTX],
+    ["C11", { ...TRIG_BASE, title: "Ceramic Coffee Mug 350ml Matte Glaze", highlights: "Ceramic Coffee Mug 350ml Matte Glaze" }, TRIG_CTX],
+    ["C12", { ...TRIG_BASE, bullets: ["SUPPORT: message us on whatsapp for help with this 350ml mug.", ...b0.slice(1)] }, TRIG_CTX],
+    ["C13", { ...TRIG_BASE, title: "Ceramic Coffee Mug Coffee Cup 350ml Coffee" }, TRIG_CTX],
+    ["C14", { ...TRIG_BASE, title: "Premium Ceramic Coffee Mug 350ml Matte Glaze" }, TRIG_CTX],
+  ];
+  // 触发集必须覆盖全部 28 条 —— 新增规则却没加触发用例时，这里先红
+  t("10b. 触发用例覆盖全部 28 条规则（新增规则必须补用例）", () => {
+    assert.equal(TRIGGERS.length, RULES.length, `用例 ${TRIGGERS.length} 条 / 规则 ${RULES.length} 条`);
+    assert.deepEqual(TRIGGERS.map((x) => x[0]), RULES.map((r) => r.id), "id 集合或顺序与 RULES 不一致");
+  });
+  for (const [id, listing, ctx] of TRIGGERS) {
+    t(`10b. 规则 ${id} 能命中（改坏判据会在这里红）`, () => {
+      const out = lintListing(listing, ctx);
+      const row = out.results.find((x) => x.id === id);
+      assert.equal(row.status, "命中", `${id} 没命中：${row.status}（${row.detail}）`);
+    });
+  }
+}
 t("字段为空时标记为跳过而不是通过", () => {
   const r = lintListing({ title: "", bullets: [], searchTerms: "" });
   assert.equal(r.results.every((x) => x.status === "跳过"), true);
@@ -26366,6 +31014,17 @@ t("主体抽取：不误杀带风格词的品名", () => {
   assert.equal(extractSubject("氛围灯"), "氛围灯");
   assert.equal(extractSubject("不锈钢保温杯"), "不锈钢保温杯");
 });
+// 🔴 2026-12-07 修：原来按从句长度降序选主语，颜色从句往往更长 → 产品名整个消失。
+t("主体抽取：颜色从句不抢主语，颜色要补回主体", () => {
+  assert.equal(extractSubject("给这款陶瓷咖啡杯做一张场景图，主色 #1A3A2E 与 #E8D5B7"), "陶瓷咖啡杯，主色 #1A3A2E 与 #E8D5B7");
+  assert.equal(extractSubject("陶瓷咖啡杯，奶油色 米白 燕麦色 场景图"), "陶瓷咖啡杯，奶油色 米白 燕麦色");
+  // 图类型指令里的「白」不是颜色词，不能把整句补进主体
+  assert.equal(extractSubject("帮我出一张白底主图，产品是无线蓝牙耳机"), "无线蓝牙耳机");
+  assert.equal(extractSubject("给我做一张 350ml 陶瓷咖啡杯的白底主图"), "350ml 陶瓷咖啡杯");
+  // 尾部平台词必须先剥掉，量词才回得到句尾（否则会抽出「陶瓷咖啡杯做一套亚马逊」）
+  assert.equal(extractSubject("给这款陶瓷咖啡杯做一套亚马逊主图，先出 3 张看看"), "陶瓷咖啡杯");
+  assert.equal(extractSubject("陶瓷咖啡杯 listing 图"), "陶瓷咖啡杯");
+});
 
 const turn = runLocalTurn({ message: "帮我给这款宠物自动喂食器做一整套主图和详情页，走痛点驱动", pack: true });
 t("离线一轮不发起网络请求就产出完整简报", () => {
@@ -27186,8 +31845,13 @@ t("识图失败不再静默降级：先查 HTTP 状态、再查空内容", () =>
 });
 t("降级事件带 level:\"warn\"，并在文案里说清「没有参考你的图」", () => {
   assert.ok(SERVER_SRC.includes('level: "warn"'), "服务端要标出这是降级不是成功");
-  assert.ok(SERVER_SRC.includes("参考图里产品的真实外观没有被参考"), "必须明说后果，不能只写「识图失败」");
-  assert.ok(SERVER_SRC.includes("未参考原图"), "图片卡片上也要带这个标记");
+  // 修掉 FM-09 之后，识图失败**不再**等于参考图被丢掉：上游收图时它照发。
+  // 所以旧文案「参考图里产品的真实外观没有被参考」已经变成反向说假话，必须消失。
+  assert.ok(!SERVER_SRC.includes("参考图里产品的真实外观没有被参考"), "旧文案还在：它在说反话");
+  // 两个分支都要在：上游收图 → 说清「仍会提交」；上游不收 → 说清「从头到尾没参与」
+  assert.ok(SERVER_SRC.includes("仍会"), "上游收图时没说明参考图仍会提交");
+  assert.ok(SERVER_SRC.includes("不接受参考图"), "上游不收图时没说明这一点");
+  assert.ok(!SERVER_SRC.includes("未参考原图"), "旧标记还在：图片卡片上会写反话");
 });
 t("前端把 warn 单独一档渲染（不能混进绿色的「已完成」）", () => {
   assert.match(APP, /ev\.level === "warn"\s*\?\s*"warn"\s*:\s*"ok"/);
@@ -27349,7 +32013,9 @@ t("浏览器自检保持零依赖（用内置 WebSocket 直连 CDP）", () => {
 t("浏览器自检跑完会把服务与浏览器都关掉（不留孤儿进程）", () => {
   const drv = readFileSync(path.join(ROOT, "tools", "browser-selftest.mjs"), "utf8");
   assert.match(drv, /finally \{[\s\S]{0,200}br\.kill\(\)[\s\S]{0,80}srv\.kill\(\)/, "没有在 finally 里收尾");
-  assert.match(drv, /fs\.rmSync\(PROFILE/, "浏览器临时 profile 没清理");
+  // 2026-12-06 起改成每轮独立 profile（profileDir = PROFILE-<pid>）：
+  // 复用固定目录会把上一轮的 IndexedDB 草稿带进本轮，"初始计数 0/75" 变成 17 —— 状态泄漏。
+  assert.match(drv, /fs\.rmSync\((?:profileDir|PROFILE)/, "浏览器临时 profile 没清理");
 });
 
 /* ─────────────── 23. Rufus 信息架构检查 ─────────────── */
@@ -27512,12 +32178,17 @@ t("listing.js 的 RULES 仍为 28 条，且全部 sourceTier === undefined（不
   assert.deepEqual(backfilled, [], `这些规则被回填了 sourceTier：${backfilled.join(",")}`);
 });
 
-t("导航为 8 个 data-view（Rufus 仍并入 listing，不单独占视图；第 8 个是本周词库）", () => {
+t("导航为 5 个 data-view（合并后的一级入口；Rufus 仍并入 listing，不单独占视图）", () => {
   const views = [...HTML.matchAll(/<button[^>]*data-view="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(views.length, 8, `导航变成 ${views.length} 个：${views.join(",")}`);
+  assert.equal(views.length, 5, `导航变成 ${views.length} 个：${views.join(",")}`);
   assert.ok(!views.includes("rufus"), "新增了 rufus 视图，违背 ADR D4");
   // 词库是**全品类**能力，跟具体商品无关 —— 它必须有自己的入口，而不是寄在 listing 的抽屉里。
-  assert.ok(views.includes("words"), "缺少本周词库视图");
+  assert.ok(views.includes("words"), "缺少词库视图");
+  // 产出必须是一等入口：图片在磁盘、记录在 IndexedDB，两套都不该藏进设置。
+  assert.ok(views.includes("assets"), "缺少「我的产出」视图");
+  // 被合并的三个不再占导航，但 DOM 里也不该再出现同名 section。
+  for (const gone of ["templates", "capture", "library", "vault"])
+    assert.ok(!views.includes(gone), `${gone} 仍是独立导航项（应已并入 chat/listing/assets）`);
 });
 
 /* ─── 23c. 对抗性契约断言：一律打生产入口（不再本地复刻实现）─── */
@@ -28041,10 +32712,36 @@ t("空表 + productType：summary.conclusion !== '全部通过'（一条规则�
   assert.notEqual(s.conclusion, "全部通过", "空表结论是「全部通过」= 界面说假话（SPEC AC-04，缺陷 K）");
   assert.equal(s.hit, 0, "空表不该有命中（AC-04）");
 });
-t("非空且全部通过：summary.conclusion === '全部通过'（双向锁，防把结论恒改成「无可检查项」）", () => {
+/* 🔴 2026-12-07 改：原断言用 `{title, description}` 这份 fixture，7 条里 6 条跳过、
+ *    只判了 1 条，却要求结论 === "全部通过" —— **断言本身把谎话写死了**。
+ *    现在按与 listing.js 一致的口径拆成两条：有未判定项必须点名，全判定全过才说「全部通过」。
+ */
+t("有未判定项时结论必须点名条数，不得说「全部通过」", () => {
   const s = RUFUS.lintRufus({ title: "100% Cotton towel", description: "100% Cotton fabric" }, {}).summary;
   assert.equal(s.hit, 0, "该 fixture 不应有命中（构造前提）");
-  assert.equal(s.conclusion, "全部通过", "真有可检查项且全通过时，结论却没说「全部通过」");
+  assert.ok(s.skipped > 0, "该 fixture 应当有跳过项（构造前提）");
+  assert.notEqual(s.conclusion, "全部通过", "跳过 N 条却报「全部通过」= 说假话");
+  assert.match(s.conclusion, /未判定/, `结论没交代未判定条数：${s.conclusion}`);
+  assert.equal(s.checked, s.total - s.skipped - s.errored, "checked 与 total/skipped/errored 对不上");
+});
+t("双向锁：一条都没跳过时，结论必须正好是「全部通过」", () => {
+  // 用「全部字段填满 + 给 productType」让 7 条规则都真的判得出来
+  const full = {
+    title: "Acme Ceramic Coffee Mug 350ml Matte Glaze",
+    bullets: ["MATTE GLAZE: 350ml ceramic body.", "COMFORT HANDLE: 12cm grip.", "EASY CLEAN: dishwasher safe.", "STACKABLE: 9cm base.", "GIFT READY: kraft box."],
+    searchTerms: "ceramic mug coffee cup",
+    description: "Stoneware body with matte glaze. Capacity 350ml. Weight 320g.",
+    highlights: "Stoneware, matte glaze, 350ml",
+    attributes: {},
+  };
+  const s = RUFUS.lintRufus(full, { productType: "home_kitchen" }).summary;
+  if (s.skipped === 0 && s.errored === 0 && s.hit === 0) {
+    assert.equal(s.conclusion, "全部通过", "全判定全过时结论却不是「全部通过」");
+  } else {
+    // fixture 判不全时，至少锁住「结论与计数一致」——不许出现 skipped>0 还说全部通过
+    assert.match(s.conclusion, /未判定|命中|无可检查项/, `结论与计数不一致：${s.conclusion}`);
+    assert.ok(s.skipped > 0 || s.hit > 0, "既没跳过也没命中，结论却非「全部通过」");
+  }
 });
 
 /* ─── 12. Rufus 命名口径与能力边界（界面 + 文档都会被反复引用，必须写死在代码里）─── */
@@ -28122,7 +32819,7 @@ t("C. 导航内联 SVG 与 ICONS 注册表逐位一致（全项目唯一内联�
   const navIcons = [];
   for (const m of HTML.matchAll(/<button data-view="([^"]+)"[\s\S]*?<span class="ico">\s*<svg[^>]*>([\s\S]*?)<\/svg>\s*<\/span>/g))
     navIcons.push({ view: m[1], elems: rufusIconElems(m[2]) });
-  assert.equal(navIcons.length, 8, `导航内联图标数 ${navIcons.length} != 8`);
+  assert.equal(navIcons.length, 5, `导航内联图标数 ${navIcons.length} != 5`);
   const regElems = Object.entries(reg).map(([k, v]) => [k, rufusIconElems(v)]);
   const sortedSig = (a) => [...a].sort().join("|");
   const eq = (a, b) => a.length === b.length && sortedSig(a) === sortedSig(b);
@@ -28395,7 +33092,7 @@ t("L. 文案提示词的守卫：缺输入必须给可读错误，**不许**产�
 
 t("M. 第 ⑦ 卡接线（不新增视图；每个 button id 都必须真绑）", () => {
   const views = [...HTML.matchAll(/data-view="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(new Set(views).size, 8, `视图数 ${new Set(views).size} != 8 —— 加卡不加视图，除非是独立的一等页面（本周词库）`);
+  assert.equal(new Set(views).size, 5, `视图数 ${new Set(views).size} != 5 —— 加卡不加视图，除非是独立的一等页面（词库 / 产出）`);
   assert.ok(/⑦ 竞品关键词/.test(HTML), "index.html 里找不到第 ⑦ 卡");
   for (const id of ["#cpSite", "#cpCat", "#cpSub", "#cpKind", "#cpIsMedia", "#cpProduct"]) {
     assert.ok(HTML.includes(`id="${id.slice(1)}"`), `卡片缺少 ${id}`);
@@ -28408,6 +33105,22 @@ t("M. 第 ⑦ 卡接线（不新增视图；每个 button id 都必须真绑）"
   assert.ok(/bindCompetitor\(\);/.test(APP), "boot() 里没有调用 bindCompetitor()");
   // 离线/失败必须如实报，不许静默
   assert.ok(/抓取失败：/.test(APP) && /如实报错/.test(APP), "抓取失败路径没有如实提示");
+});
+
+t("Listing 三工作模式：DOM / CSS / JS / 深链四处必须接齐", () => {
+  const modes = ["src", "edit", "tools"];
+  assert.match(HTML, /id="listingModes"/, "index.html 缺工作模式 tab 条");
+  for (const m of modes) assert.match(HTML, new RegExp(`data-mode="${m}"`), `缺 ${m} 模式按钮`);
+  assert.match(HTML, /class="pane-wide" data-workmode="src"/, "Listing 默认模式没落在素材中心");
+  const css = readFileSync(path.join(ROOT, "assets", "app.css"), "utf8");
+  for (const m of modes) assert.match(css, new RegExp(`\\[data-workmode="${m}"\\]`), `CSS 没有 ${m} 模式的显示切换`);
+  assert.match(APP, /const LISTING_MODES = \["src", "edit", "tools"\]/, "模式清单没在 JS 里定义");
+  assert.match(APP, /function setListingMode\(mode\)/, "缺 setListingMode()");
+  assert.match(APP, /function bindListingModes\(\)/, "缺 bindListingModes()");
+  assert.match(APP, /bindNav\(\);\s*bindListingModes\(\);/, "boot() 没绑定模式 tab");
+  assert.match(APP, /if \(LISTING_MODES\.includes\(opts\.panel\)\) setListingMode\(opts\.panel\)/, "goView 不按深链 panel 切模式");
+  assert.match(APP, /goView\("listing", \{ panel: "edit" \}\)/, "词库「送进文案页」没落到文案模式");
+  assert.match(HTML, /id="drawerCp"/, "素材中心没保留竞品词入口");
 });
 
 t("N. 抓取模块不引入第三方依赖（保持项目零依赖）", () => {
@@ -28859,9 +33572,10 @@ t("服务端不再自己抄一份像素→比例表（P2-8 的根因）", () => 
   assert.ok(/PIXEL_TO_RATIO/.test(src), "server.mjs 没从 prompt-engine 取映射表");
 });
 
-t("服务端没有 child_process 死导入", () => {
+t("服务端没有 child_process 死导入（后处理是真实用例）", () => {
   assert.ok(!/execFileSync/.test(SERVER_CODE), "execFileSync 仍被导入但从未使用");
-  assert.ok(!/node:child_process/.test(SERVER_CODE), "仍引入了 node:child_process");
+  assert.ok(!/node:child_process/.test(SERVER_CODE) || /spawnSync\(/.test(SERVER_CODE),
+    "引入了 node:child_process 却没有调用点 —— 那是死导入");
 });
 
 t("/api/config 具备三层防护：同源 + Content-Type + 合并写盘", () => {
@@ -29042,8 +33756,13 @@ const J26_RULE_IDS = [
   "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C10", "C11", "C12", "C13", "C14",
 ];
 const J26_EXT_KEYS = ["gapsDetail", "coverageUser", "coverageVault", "vault"];
+// 🔴 C5 路径②新增了一个并列字段 `notRecommended`（"不建议用的词 + 权重 + 理由"）。
+//    这是一次**有意的契约扩展**：原来的 13 个键一个没删、没改名、没改类型，
+//    只是多了一个并列字段。断言同步放宽到 14 个键 —— 断言条数不变、强度不减
+//    （仍然逐键比对，删任何一个键都会红）。
 const J26_BASE_KEYS = [
   "rows", "total", "covered", "coveragePct", "gaps", "minedGaps", "weak", "unused",
+  "notRecommended",
   "competitorProvided", "competitorNames", "minedCount", "note", "source",
 ];
 
@@ -29115,7 +33834,7 @@ t("S-2：不传 targetsFrom / targets 时，返回键集合与扩展字段零交
   }
 });
 
-t("S-2：默认模式键集合恰为原来的 13 个键（零新增、零删减）", () => {
+t("S-2：默认模式键集合恰为约定的 14 个键（原 13 个 + notRecommended；零删减、零改名）", () => {
   const r = analyzeCoverage({ title: "Cat Bed" }, { keywords: "cat bed" });
   assert.deepEqual(Object.keys(r).sort(), [...J26_BASE_KEYS].sort());
 });
@@ -29295,7 +34014,7 @@ t("视图与 URL 同步：hash 可分享、F5 不跳回创作台、后退键能�
   assert.match(APP, /addEventListener\("hashchange"/, "没监听 hashchange");
   assert.match(APP, /hashSelfWrite = true;\s*\n\s*location\.hash = name/, "goView 没把视图写进 hash");
   assert.match(APP, /const VIEW_NAMES = new Set\(\$\$\("\.view"\)/, "视图名必须从 DOM 取，不许另抄一份清单");
-  assert.match(APP, /VIEW_NAMES\.has\(wantedView\)\) goView\(wantedView, \{ fromHash: true \}\)/, "boot 没按 hash 落位");
+  assert.match(APP, /VIEW_NAMES\.has\(wantedView\) \|\| LEGACY_VIEWS\[wantedView\]\) goView\(wantedView, \{ fromHash: true \}\)/, "boot 没按 hash 落位（含旧深链重定向）");
 });
 
 t("P0：生成草稿前先比对冲突，不许静默覆盖手改内容", () => {
@@ -29305,8 +34024,14 @@ t("P0：生成草稿前先比对冲突，不许静默覆盖手改内容", () => 
   assert.match(APP, /id="btnDraftOver"/, "缺「全部覆盖」选项");
   assert.match(APP, /id="btnDraftCancel"/, "缺「取消」选项");
   assert.match(APP, /if \(conflicts\.length && !opts\.mode\)/, "有冲突却没走确认分支");
-  // 「生成并质检」必须等写入完成后再跑质检，否则检的是生成前的内容
-  assert.match(APP, /#btnLintDraft"\)\.addEventListener\("click", \(\) => generateDraft\(\{ after: runLint \}\)\)/, "生成并质检的顺序不对");
+  // 「生成并质检」必须等写入完成后再跑质检，否则检的是生成前的内容；
+  // 页面整合后它还必须先切到文案模式，否则用户点了看不见草稿和体检结果。
+  const lintDraft = APP.match(/#btnLintDraft"\)\.addEventListener\("click", \(\) => \{([\s\S]*?)\n  \}\);/);
+  assert.ok(lintDraft, "生成并质检没绑点击事件");
+  const step = lintDraft[1];
+  assert.match(step, /setListingMode\("edit"\)/, "生成并质检没切到文案模式");
+  assert.match(step, /generateDraft\(\{ after: runLint \}\)/, "生成并质检没有在生成之后跑质检");
+  assert.ok(step.indexOf('setListingMode("edit")') < step.indexOf("generateDraft({ after: runLint })"), "生成并质检的顺序不对");
 });
 
 t("P0：覆盖后可撤销（写之前留字段快照）", () => {
@@ -29653,9 +34378,9 @@ t("评论分析：评论里的疑问句被单独列出来（详情页该答的�
   assert.ok(/quieter mode|Does it/i.test(r.questions[0].text), `疑问句取错了：${r.questions[0].text}`);
 });
 
-t("评论分析接进了采集页：有评论才显示，不新增第 9 个视图", () => {
-  assert.match(HTML, /id="vocCard"/, "采集页没有 VOC 卡");
-  assert.equal((HTML.match(/<section class="view[^"]*" data-view=/g) || []).length, 8, "视图数量变了（本项目固定 8 个）");
+t("评论分析接进了素材抽屉：有评论才显示，不新增视图", () => {
+  assert.match(HTML, /id="vocCard"/, "素材抽屉里没有 VOC 卡");
+  assert.equal((HTML.match(/<section class="view[^"]*" data-view=/g) || []).length, 5, "视图数量变了（合并后固定 5 个）");
   const i = APP.indexOf("function renderProduct(");
   assert.match(APP.slice(i, i + 4200), /renderVoc\(p\)/, "解析商品后没有渲染评论分析");
   assert.match(APP, /if \(!list\.length\) \{[\s\S]{0,120}card\.hidden = true/, "没有评论时应整卡隐藏，而不是摆一个空壳");
@@ -29822,6 +34547,44 @@ t("🔴 抠图代理只允许回环/私网目标（否则就是个 SSRF 跳板�
   const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8"));
   assert.deepEqual(Object.keys(pkg.dependencies || {}), [], "出现了 npm 依赖");
   assert.ok(!JSON.stringify(pkg).includes("rembg"), "package.json 里出现了 rembg 依赖");
+});
+
+/* ── 19f. 上游错误码语义：三处必须一致 ──
+ * 🔴 2026-12-07 实测发现的缺陷：/api/image 上游 401 原来回的是**没有 code 的 500**，
+ *    而 /api/llm、/api/vision 回的是 502 + code=upstream。同一类语义两个码，
+ *    调用方就得按接口各写一套判断 —— 监控也会把上游的问题算到本站头上。
+ *    所以这里把「同一语义同一个码」锁死：三处都调上游，必须走同一个出口。
+ */
+
+t("🔴 上游故障统一是 502 + code=upstream（不是 500）", () => {
+  const srv = readFileSync(path.join(ROOT, "server.mjs"), "utf8");
+  assert.match(srv, /function upstreamError\(/, "没有统一的上游错误出口 upstreamError()");
+  // upstreamError 必须同时带 status=502 与 code=upstream
+  const i = srv.indexOf("function upstreamError(");
+  const body = srv.slice(i, srv.indexOf("async function fetchUpstream("));
+  assert.match(body, /e\.status = 502/, "upstreamError 没把状态码设成 502");
+  assert.match(body, /e\.code = "upstream"/, "upstreamError 没把错误码设成 upstream");
+  // 三处 handler 都必须经过它，而不是自己 json(502) 或裸 throw
+  assert.match(srv, /if \(!resp\.ok\) throw upstreamError\(/, "上游非 2xx 没有走 upstreamError");
+  assert.match(srv, /async function fetchUpstream\(/, "没有统一的上游出网入口 fetchUpstream()");
+  // 网络层失败（连不上/超时）也必须翻译成 upstream，不能变 500
+  const j = srv.indexOf("async function fetchUpstream(");
+  const fbody = srv.slice(j, srv.indexOf("\n}", j));
+  assert.match(fbody, /throw upstreamError\(/, "网络层失败没有翻译成 upstream（会掉进 500）");
+  // 未配置仍然是 400 not-configured，两种语义不许混
+  assert.match(srv, /not-configured/, "未配置的语义丢了");
+});
+
+t("🔴 下载的图按字节嗅探扩展名（不信 Content-Type，JPEG 存成 .png 会让后处理全废）", () => {
+  const srv = readFileSync(path.join(ROOT, "server.mjs"), "utf8");
+  const i = srv.indexOf("async function downloadToGen(");
+  assert.ok(i > 0, "找不到 downloadToGen");
+  const body = srv.slice(i, srv.indexOf("/* ─────────────────────── 各接口", i));
+  // 两条路径（base64 与 URL 下载）都必须嗅探
+  const sniffCount = (body.match(/sniffImage\(/g) || []).length;
+  assert.ok(sniffCount >= 2, `下载落盘只嗅探了 ${sniffCount} 处（base64 与 URL 两条路径都要）`);
+  assert.ok(!/inferExt\(dl\.contentType/.test(body), "还在用 Content-Type 猜扩展名（上游返回 octet-stream 时会猜错）");
+  assert.ok(!/const ext = "png"/.test(body), "base64 路径还写死 .png");
 });
 
 /* ═══════════════ 20. P2 三项：A+ 骨架 / 批量质检 / 竞品 CSV 导入 ═══════════════
@@ -30103,6 +34866,685 @@ t("规则卡的「依据与来源」默认收起，但没被删掉", () => {
   assert.ok(!/<details class="rule-ref"\s+open/.test(fn), "默认展开等于没收起");
 });
 
+/* ─────────────── 成图后处理：判断层（与浏览器共用同一份纯函数） ─────────────── */
+import { classifyBackground, detectWatermarkSuspect, decidePostprocess, FIX_RULES } from "../assets/image-audit.js";
+
+/** 造一张纯色 RGBA（w=h=64），便于用确定像素测纯函数，不依赖任何用户图片。 */
+function solidImg(r, g, b, w = 64, h = 64) {
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < data.length; i += 4) { data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255; }
+  return { width: w, height: h, data };
+}
+
+t("纯白背景判定为 none —— 不再走多余铺白", () => {
+  const r = classifyBackground(solidImg(255, 255, 255));
+  assert.equal(r.action, "none");
+  assert.equal(r.samples, 8);
+});
+
+t("整片浅灰背景判定为 whiten-global —— 能自动铺白而不是转人工", () => {
+  const r = classifyBackground(solidImg(210, 210, 210));
+  assert.equal(r.action, "whiten-global");
+  assert.match(r.reason, /浅灰/);
+});
+
+t("深色杂色背景判定为 review —— 不许静默出「可直用」", () => {
+  const r = classifyBackground(solidImg(40, 60, 80));
+  assert.equal(r.action, "review");
+  assert.match(r.reason, /抠图或人工/);
+});
+
+t("水印检测：右下角大块中性灰命中，纯白底不命中", () => {
+  const w = 64, h = 64;
+  const clean = solidImg(255, 255, 255, w, h);
+  assert.equal(detectWatermarkSuspect(clean).suspect, false);
+  const marked = solidImg(255, 255, 255, w, h);
+  const x0 = Math.floor(w * FIX_RULES.watermark.x);
+  const y0 = Math.floor(h * FIX_RULES.watermark.y);
+  for (let y = y0; y < h; y += 1) {
+    for (let x = x0; x < w; x += 1) {
+      const o = (y * w + x) * 4;
+      marked.data[o] = 150; marked.data[o + 1] = 150; marked.data[o + 2] = 150;
+    }
+  }
+  const r = detectWatermarkSuspect(marked);
+  assert.equal(r.suspect, true);
+  assert.ok(r.ratio >= FIX_RULES.watermark.ratio * 100);
+});
+
+t("水印只报告、不擦除：后处理脚本明确排除右下角水印区", () => {
+  const py = readFileSync(path.join(ROOT, "tools", "postprocess_image.py"), "utf8");
+  assert.match(py, /WATERMARK_GUARD/);
+  assert.match(py, /cand\[guard_y:, guard_x:\] = False/, "水印灰底被当成背景抹掉了");
+});
+
+t("分流判定：有水印就算体检全过也不给 ready", () => {
+  const audit = { error: null, checks: [{ id: "background", status: "pass", label: "背景", value: "8/8" }] };
+  assert.equal(decidePostprocess({ audit, bg: { action: "none" }, watermark: { suspect: true, reason: "灰底" } }).ready, false);
+  assert.equal(decidePostprocess({ audit, bg: { action: "none" }, watermark: { suspect: false, reason: "无" } }).ready, true);
+});
+
+t("分流判定：背景需抠图时，即便可用脚本也进待复核", () => {
+  const audit = { error: null, checks: [] };
+  const r = decidePostprocess({ audit, bg: { action: "review", reason: "深色杂色" }, watermark: { suspect: false } });
+  assert.equal(r.ready, false);
+  assert.match(r.reasons.join("；"), /背景需抠图/);
+});
+
+t("分流判定：体检读取失败不算通过（没测 ≠ 通过）", () => {
+  const r = decidePostprocess({ audit: { error: "像素不完整", checks: [] }, bg: { action: "none" }, watermark: { suspect: false } });
+  assert.equal(r.ready, false);
+  assert.match(r.reasons.join("；"), /体检失败/);
+});
+
+t("自检用 LISTING_NO_LLM 硬开关存在，Agent 面板断言不依赖真模型响应时间", () => {
+  const src = readFileSync(path.join(ROOT, "server.mjs"), "utf8");
+  const test = readFileSync(path.join(ROOT, "tools", "browser-selftest.mjs"), "utf8");
+  assert.match(src, /LISTING_NO_LLM === "1"/, "服务端没有这个开关");
+  assert.match(test, /LISTING_NO_LLM: "1"/, "浏览器自检没关掉真 LLM");
+});
+
+/* ══════════════════════════════════════════════════════════════════════
+ * 2026-11 第一批（M1 / M2 / C2 / C3 / C6-前端 / C7-前端）
+ * 主题：**参考图这条路必须是"只认参考图"**。
+ * 之前有三处会悄悄把参考图降级掉：
+ *   ① 25 个模板的 supports_image_reference 恒为 true → 界面说"支持"，实际做不出来；
+ *   ② 场景描述浏览器端与服务端各写一份 → 同一张图两种描述；
+ *   ③ 带附件的请求离线时照样走文生图组装器 → 模型收到"从零描述产品"，参考图被架空。
+ * 下面每条断言都在**真跑**这些路径，不 grep 源码字符串。
+ * ══════════════════════════════════════════════════════════════════════ */
+
+/* ─────────────── 40. 图生图适用性表（M1） ─────────────── */
+section("40. 图生图适用性表（M1：per-template 真话）");
+
+t("IMG2IMG_FIT 覆盖全部 25 个模板 id（不多不少）", () => {
+  const want = TEMPLATE_LIST.map((x) => x.id).sort();
+  const got = Object.keys(IMG2IMG_FIT).sort();
+  assert.deepEqual(got, want, "适用性表与模板库脱节了：新模板没进表，或表里有已删的模板");
+});
+
+t("每条适用性都有 supported(布尔) / reason(非空) / preserve(数组)", () => {
+  for (const [id, f] of Object.entries(IMG2IMG_FIT)) {
+    assert.equal(typeof f.supported, "boolean", `${id} 的 supported 不是布尔`);
+    assert.ok(typeof f.reason === "string" && f.reason.trim().length > 0, `${id} 缺 reason（拒绝也要说清为什么）`);
+    assert.ok(Array.isArray(f.preserve), `${id} 的 preserve 不是数组`);
+  }
+});
+
+t("至少 3 个模板被标为不支持图生图（规格下限）", () => {
+  const n = Object.values(IMG2IMG_FIT).filter((f) => f.supported === false).length;
+  assert.ok(n >= 3, `只有 ${n} 个模板标了不支持，规格要求 ≥3`);
+});
+
+t("信息图 / 尺寸图 / 多角度网格 / 包装 / 前后对比 五个必须拒绝图生图", () => {
+  // 🔴 这五个的共同点：产出结构或细节必须由**原图本身**决定，改了就是造假。
+  for (const id of ["infographic", "size-spec", "multi-angle-grid", "packaging", "before-after"]) {
+    const f = img2imgFit(id);
+    assert.equal(f.supported, false, `${id} 应当拒绝图生图`);
+    assert.ok(f.reason.trim().length > 0, `${id} 拒绝时必须给理由`);
+  }
+});
+
+t("未知模板保守拒绝（宁可不做，不可瞎改产品）", () => {
+  const r = img2imgFit("__not_a_real_template__");
+  assert.equal(r.supported, false);
+  assert.equal(r.reason, "未知模板，默认不提供图生图");
+  assert.deepEqual(r.preserve, []);
+});
+
+t("被拒模板**不产出 Prompt**（prompt 空串 + img2imgRejected 标记）", () => {
+  const r = composeImg2ImgPrompt({ templateId: "infographic", target: "陶瓷杯", scene: "海边", styleLock: "" });
+  assert.equal(r.prompt, "", "拒绝后仍然出 Prompt = 模型会拿到一段自相矛盾的指令");
+  assert.equal(r.meta.img2imgRejected, true);
+  assert.equal(r.meta.mode, "img2img");
+  assert.equal(r.meta.templateId, "infographic");
+  assert.ok(r.meta.reason && r.meta.reason.length > 0, "拒绝必须带理由，否则用户不知道为什么没出图");
+});
+
+t("被拒时不返回保留项（拒了就没有保留清单，避免误导）", () => {
+  const r = composeImg2ImgPrompt({ templateId: "size-spec", target: "x", scene: "y" });
+  assert.equal(r.meta.preserved, undefined);
+});
+
+t("支持的模板：meta.preserved ≥ 4 项且含产品身份四件套", () => {
+  const r = composeImg2ImgPrompt({ templateId: "lifestyle-scene", target: "陶瓷杯", scene: "海边", styleLock: "" });
+  assert.ok(r.meta.preserved.length >= 4, `preserved 只有 ${r.meta.preserved.length} 项`);
+  for (const k of ["product identity", "pattern", "colors", "material"]) {
+    assert.ok(r.meta.preserved.includes(k), `preserved 缺 ${k}`);
+  }
+});
+
+t("模板的额外保留项**同时**进 Prompt 与 meta（meta 不许说假话）", () => {
+  const BASE = ["product identity", "pattern", "colors", "material"];
+  for (const [id, f] of Object.entries(IMG2IMG_FIT)) {
+    if (!f.supported) continue;
+    const extra = f.preserve.filter((p) => !BASE.includes(p));
+    const r = composeImg2ImgPrompt({ templateId: id, target: "陶瓷杯", scene: "海边", styleLock: "" });
+    for (const e of extra) {
+      assert.ok(r.meta.preserved.includes(e), `${id}: meta.preserved 缺 ${e}`);
+      assert.ok(r.prompt.includes(e), `${id}: Prompt 缺 ${e} —— meta 说了要保留，Prompt 没说`);
+    }
+  }
+});
+
+t("所有 supported 的模板都真能出 Prompt（表与组装器没脱节）", () => {
+  for (const [id, f] of Object.entries(IMG2IMG_FIT)) {
+    if (!f.supported) continue;
+    const r = composeImg2ImgPrompt({ templateId: id, target: "陶瓷杯", scene: "海边", styleLock: "" });
+    assert.ok(r.prompt.length > 0, `${id} 标了支持却出不来 Prompt`);
+    assert.equal(r.meta.img2imgRejected, undefined, `${id} 标了支持却被拒`);
+  }
+});
+
+/* ─────────────── 41. 场景描述单一实现（M2） ─────────────── */
+section("41. 场景描述单一实现（M2：浏览器端与服务端同一份）");
+
+t("buildImg2ImgScene 优先用识图的 summary", () => {
+  const s = buildImg2ImgScene({ visionAnalysis: { summary: "白色台面上的陶瓷杯" }, message: "换个场景" });
+  assert.equal(s, "白色台面上的陶瓷杯");
+});
+
+t("没有 summary 时退回用户话里的主体（extractSubject）", () => {
+  const s = buildImg2ImgScene({ message: "帮我给这款宠物自动喂食器做一整套主图和详情页" });
+  assert.equal(s, "宠物自动喂食器");
+});
+
+t("什么都不剩时用占位符 new environment", () => {
+  assert.equal(buildImg2ImgScene({}), "new environment");
+  assert.equal(buildImg2ImgScene(), "new environment");
+});
+
+t("visionRaw 只在 analysis 缺失时兜底，且截断到 600 字", () => {
+  const raw = "识图原文".repeat(300);
+  const s = buildImg2ImgScene({ visionRaw: raw, message: "换个场景" });
+  assert.equal(s.length, 600, "raw 必须截断到 600（服务端旧口径）");
+  assert.equal(s, raw.slice(0, 600));
+});
+
+t("analysis 里没有任何可用信息（空对象）时视为缺失，raw 顶替上来", () => {
+  // 🔴 解析失败时上游给的是 {}，那等于"没有分析" —— 此时 raw 是真实存在的识图原文，
+  //    信息量远大于"退回产品名"；反过来 analysis 只要有内容（哪怕没有 summary），
+  //    就按契约走 extractSubject，不让 raw 越权顶替。
+  const raw = buildImg2ImgScene({ visionRaw: "识图原文", visionAnalysis: {}, message: "帮我给这款宠物自动喂食器做一整套主图" });
+  assert.equal(raw, "识图原文");
+  const noRaw = buildImg2ImgScene({ visionAnalysis: {}, message: "帮我给这款宠物自动喂食器做一整套主图" });
+  assert.equal(noRaw, "宠物自动喂食器");
+});
+
+t("extractSubject 仍能从 orchestrator 导入，且与 prompt-engine 是**同一个函数**（真 re-export，不是复制）", () => {
+  assert.equal(extractSubject, promptEngineExtractSubject);
+  assert.equal(extractSubject("帮我给这款宠物自动喂食器做一整套主图和详情页，走痛点驱动"), "宠物自动喂食器");
+});
+
+t("prompt-engine 不反向 import orchestrator（无环依赖）", () => {
+  // 🔴 这条是**结构**断言（只能看 import 关系），但它守的是真问题：
+  //    extractSubject 搬进 prompt-engine 就是为了断环；一旦有人再 import 回去，环立刻回来。
+  const src = readFileSync(path.join(ROOT, "assets", "prompt-engine.js"), "utf8");
+  assert.doesNotMatch(src, /from\s+["']\.\/orchestrator\.js["']/, "prompt-engine 反向依赖 orchestrator = 循环依赖");
+});
+
+/* ─────────────── 42. 参考图强制硬约束（C2） ─────────────── */
+section("42. 参考图强制硬约束（C2：带参考图必须走图生图）");
+
+t("路由判定：带 attachment / imageKey 一律走 img2img", () => {
+  assert.equal(pickImageRoute({ attachment: { key: "k" } }), "img2img");
+  assert.equal(pickImageRoute({ imageKey: "k" }), "img2img");
+  assert.equal(pickImageRoute({ attachment: { key: "k" }, imageKey: "k" }), "img2img");
+});
+
+t("路由判定：没有参考图走 txt2img", () => {
+  assert.equal(pickImageRoute({}), "txt2img");
+  assert.equal(pickImageRoute(), "txt2img");
+});
+
+t("composerForRoute 指向的就是那两个组装器本身（不是包装）", () => {
+  assert.equal(composerForRoute("img2img"), composeImg2ImgPrompt);
+  assert.equal(composerForRoute("txt2img"), composePrompt);
+});
+
+t("【真断言】带附件的请求最终走的是 composeImg2ImgPrompt（端到端跑一遍编排）", () => {
+  const r = runLocalTurn({
+    message: "帮我给这款陶瓷杯做一套主图，换个场景",
+    attachment: { key: "img_ref_001", filename: "ref.jpg" },
+    onEvent: () => {},
+  });
+  assert.ok(r.single, "编排没有产出 Prompt");
+  assert.equal(r.single.meta.mode, "img2img", "带附件却走了文生图组装器 → 参考图被架空");
+  assert.notEqual(r.single.meta.mode, undefined);
+  assert.ok(r.single.prompt.includes("Reference image is mandatory"), "图生图 Prompt 缺参考图强制句");
+  assert.ok(r.single.prompt.includes("preserving the original product identity"), "图生图 Prompt 缺产品身份保留句");
+});
+
+t("【真断言】不带附件的请求仍然走文生图（路由没把两边搞反）", () => {
+  const r = runLocalTurn({ message: "帮我给这款陶瓷杯做一套主图", onEvent: () => {} });
+  assert.notEqual(r.single.meta.mode, "img2img", "没有参考图却走了图生图");
+});
+
+t("图生图 Prompt 含「参考图必传」硬约束句及其关键措辞", () => {
+  const r = composeImg2ImgPrompt({ templateId: "lifestyle-scene", target: "陶瓷杯", scene: "海边", styleLock: "" });
+  assert.ok(r.prompt.includes("Reference image is mandatory"), "缺硬约束句");
+  assert.ok(r.prompt.includes("only source of truth"), "缺「唯一依据」措辞");
+  assert.ok(r.prompt.includes("Do NOT redesign"), "缺「不得重新设计」措辞");
+  assert.ok(r.prompt.includes("text-to-image"), "缺「不得退回文生图解释」措辞");
+});
+
+t("图生图 Prompt 长度不超过 PROMPT_MAX_CHARS（长度自检只在打包路径上，图生图路径原来没人管）", () => {
+  for (const [id, f] of Object.entries(IMG2IMG_FIT)) {
+    if (!f.supported) continue;
+    const r = composeImg2ImgPrompt({ templateId: id, target: "陶瓷杯", scene: "海边", styleLock: "" });
+    assert.ok(r.prompt.length <= PROMPT_MAX_CHARS, `${id} 的图生图 Prompt ${r.prompt.length} 字，超了 ${PROMPT_MAX_CHARS}`);
+  }
+});
+
+t("正反例对照文案：每条同时含 ❌ 与 ✅，且覆盖「必传 imageKey」与「唯一依据」", () => {
+  assert.ok(IMG2IMG_USAGE_CONTRAST.length >= 2, "正反例不足两条");
+  for (const line of IMG2IMG_USAGE_CONTRAST) {
+    assert.ok(line.includes("❌"), `缺反例：${line}`);
+    assert.ok(line.includes("✅"), `缺正例：${line}`);
+  }
+  const all = IMG2IMG_USAGE_CONTRAST.join("\n");
+  assert.ok(all.includes("imageKey"), "正反例没提「必传 imageKey」");
+  assert.ok(all.includes("唯一依据"), "正反例没提「参考图是外观的唯一依据」");
+});
+
+t("图生图 Prompt 的 meta 带交付前核对清单（含中文笔画与品类脆弱性两条）", () => {
+  const r = composeImg2ImgPrompt({ templateId: "lifestyle-scene", target: "陶瓷杯", scene: "海边", styleLock: "" });
+  const list = r.meta.deliveryChecklist || [];
+  assert.ok(list.length > 0, "图生图路径没有交付核对清单");
+  assert.ok(list.some((n) => n.includes("笔画")), "图生图清单缺中文笔画核对项");
+  assert.ok(list.some((n) => n.includes("脆弱性")), "图生图清单缺品类脆弱性项");
+});
+
+t("🔴 上游不收参考图时，Prompt 换成「无参考图」措辞（不许下无法执行的命令）", () => {
+  const r = composeImg2ImgPrompt({
+    templateId: "lifestyle-scene", target: "陶瓷杯", scene: "海边", styleLock: "", referenceAttached: false,
+  });
+  assert.ok(r.prompt.length > 0, "无参考图时不该返回空 Prompt");
+  assert.ok(!r.prompt.includes("Reference image is mandatory"), "模型收不到图，却仍写「参考图必传」");
+  assert.ok(r.prompt.includes("No reference image is attached"), "缺「本次没有参考图」的显式说明");
+  assert.ok(r.prompt.includes("Do NOT invent a different product"), "缺「不得另造产品」约束");
+  assert.equal(r.meta.referenceAttached, false, "meta 没记录参考图未随请求发送");
+  // 默认值必须是 true（老调用点一处都不用改）
+  const d = composeImg2ImgPrompt({ templateId: "lifestyle-scene", target: "陶瓷杯", scene: "海边", styleLock: "" });
+  assert.equal(d.meta.referenceAttached, true, "默认值不是 true → 老调用点行为被改了");
+});
+
+t("🔴 主体抽取：中间夹着「动词+量词」时要切断（真实图生图实测）", () => {
+  // 实测输入 → 修复前抽成「宠物饮水机生成一张居家客厅」，被拼进每一张图的 Prompt
+  assert.equal(extractSubject("给这款宠物饮水机生成一张居家客厅场景图，保留原产品外观"), "宠物饮水机");
+  assert.equal(extractSubject("给这款宠物饮水机做一套亚马逊主图"), "宠物饮水机");
+  // 反向：动词后**没有**量词时不能乱切，否则会误伤正常品名
+  assert.equal(extractSubject("拍立得相机做一张白底主图"), "拍立得相机");
+  assert.equal(extractSubject("画框做一张场景图"), "画框");
+});
+
+t("场景词抽取：识图失败时从用户话里抠场景，而不是退回产品名", () => {
+  assert.equal(extractSceneWords("给这款宠物饮水机生成一张居家客厅场景图", "宠物饮水机"), "居家客厅");
+  assert.equal(extractSceneWords("帮我给无线耳机做一张北欧风格卧室场景图", "无线耳机"), "北欧风格卧室");
+  assert.equal(extractSceneWords("做一张促销海报", ""), "促销");
+  // 抠不出（只剩产品名）→ 空串，由调用方退到主体
+  assert.equal(extractSceneWords("给这款陶瓷杯做一张场景图", "陶瓷杯"), "");
+});
+
+t("buildImg2ImgScene 无识图时的优先级：场景词 > 主体 > new environment", () => {
+  assert.equal(buildImg2ImgScene({ message: "给这款宠物饮水机生成一张居家客厅场景图" }), "居家客厅");
+  assert.equal(buildImg2ImgScene({ message: "拍立得相机做一张白底主图" }), "拍立得相机");
+  assert.equal(buildImg2ImgScene({}), "new environment");
+  // 有识图时仍然识图优先（不能被新逻辑抢走）
+  assert.equal(buildImg2ImgScene({ visionAnalysis: { summary: "白色台面上的陶瓷杯" }, message: "做一张场景图" }), "白色台面上的陶瓷杯");
+});
+
+/* ─────────────── 43. 失败模式反查表（C3） ─────────────── */
+section("43. 失败模式反查表（C3：症状 → 真护栏）");
+
+t("失败模式表有 11 条", () => {
+  assert.equal(FAILURE_MODES.length, 11);
+});
+
+t("每条失败模式字段齐全（id / symptom / cause / guard / layer / verified）", () => {
+  for (const f of FAILURE_MODES) {
+    for (const k of ["id", "symptom", "cause", "guard", "layer"]) {
+      assert.ok(typeof f[k] === "string" && f[k].trim().length > 0, `${f.id} 缺字段 ${k}`);
+    }
+    assert.equal(typeof f.verified, "boolean", `${f.id} 的 verified 不是布尔`);
+    assert.ok(["prompt", "composition", "image", "delivery"].includes(f.layer), `${f.id} 的 layer 非法：${f.layer}`);
+  }
+});
+
+t("失败模式 id 唯一", () => {
+  const ids = FAILURE_MODES.map((f) => f.id);
+  assert.equal(new Set(ids).size, ids.length, "有重复 id");
+});
+
+t("【核心】每条 verified 失败模式的护栏都**真的存在**（逐条真跑护栏判定）", () => {
+  // 🔴 这是本节最要紧的一条：表里写"已防住"不算数，
+  //    得让每条护栏自己跑一遍，看它还在不在（护栏被删 → 这里立刻红）。
+  const missing = guardCoverage().filter((c) => !c.exists);
+  assert.deepEqual(missing, [], `护栏不存在：${missing.map((m) => `${m.id}(${m.guard})`).join(" / ")}`);
+  assert.ok(FAILURE_MODES.filter((f) => f.verified).every((f) => guardExists(f.guard)));
+});
+
+t("guardExists 对表里没有的护栏返回 false（不认识的护栏不许蒙混过关）", () => {
+  assert.equal(guardExists("__根本不存在的护栏__"), false);
+});
+
+t("八条历史护栏都在表里（按护栏字符串逐条点名）", () => {
+  const guards = new Set(FAILURE_MODES.map((f) => f.guard));
+  const must = [
+    "HEX + hexify()",
+    "PLATFORM_RESERVE 预留坐标",
+    "AMAZON_MAIN_IMAGE.background + image-audit.auditPixels",
+    "FIGURE_SPEC.productPct",
+    "FIGURE_SPEC.whitespacePct",
+    "rhythmBackground() 背景节奏",
+    "assignAngles() + auditPlan() 角度自检",
+    "E-commerce infographic 起头 + auditPlan() 断言",
+  ];
+  for (const g of must) assert.ok(guards.has(g), `表里缺护栏：${g}`);
+});
+
+t("【真空护栏 1】文生图与图生图两条路径的交付清单里都有中文笔画核对项", () => {
+  // 🔴 之前 grep「笔画」全仓无命中 —— 也就是说这个失败模式**根本没有任何护栏**。
+  const a = composePrompt({ subject: "陶瓷杯" })?.meta?.deliveryChecklist || [];
+  const b = composeImg2ImgPrompt({ target: "x", scene: "y" })?.meta?.deliveryChecklist || [];
+  assert.ok(a.some((n) => n.includes("笔画")), "文生图清单缺笔画核对项");
+  assert.ok(b.some((n) => n.includes("笔画")), "图生图清单缺笔画核对项");
+});
+
+t("【真空护栏 2】detectCategory 返回 fragility，服装为高危、其余为低", () => {
+  assert.equal(detectCategory("连衣裙外套").fragility, "high");
+  assert.equal(detectCategory("陶瓷马克杯").fragility, "low");
+  assert.equal(detectCategory("").fragility, "low", "识别不出来的品类应按低危处理");
+  assert.equal(fragilityOf("fashion"), "high");
+  assert.equal(fragilityOf(null), "low");
+  assert.equal(fragilityOf("home"), "low");
+  assert.equal(CATEGORY_FRAGILITY.fashion, "high");
+});
+
+t("【真空护栏 2】高危品类进交付清单时必须给明确警告（不能只写「低」）", () => {
+  const hi = composePrompt({ subject: "连衣裙外套", category: "fashion" })?.meta?.deliveryChecklist || [];
+  const hiLine = hi.find((n) => n.includes("脆弱性"));
+  assert.ok(hiLine, "高危品类没进交付清单");
+  assert.ok(hiLine.includes("高"), "高危提醒没写明是高危");
+  assert.ok(hiLine.includes("必须"), "高危提醒没有行动指令");
+  assert.ok(!hiLine.includes("脆弱性「低」"), "高危品类被写成了低危");
+  assert.ok(fragilityCheck("fashion").includes("必须"));
+  assert.ok(fragilityCheck("home").includes("低"));
+});
+
+/* ─────────────── 44. 前端契约（C6 / C7） ─────────────── */
+section("44. 前端契约（C6 成本三态 / C7 降级事件）");
+
+t("成本三态：数字照实显示（保留 4 位小数）", () => {
+  assert.equal(formatUsageCost(0.1234), "$0.1234");
+  assert.equal(formatUsageCost(0), "$0.0000");
+});
+
+t("成本三态：null（明确未知）显示「成本未返回」，不假装是 0", () => {
+  assert.equal(formatUsageCost(null), "成本未返回");
+  assert.notEqual(formatUsageCost(null), "$0.0000");
+});
+
+t("成本三态：undefined（压根没有 usage 信息）整行不显示", () => {
+  assert.equal(hasUsageRow({ cost: 0 }), true);
+  assert.equal(hasUsageRow({ cost: null }), true, "null 是「有 usage 但成本未知」，必须显示");
+  assert.equal(hasUsageRow({}), false);
+  assert.equal(hasUsageRow(null), false);
+  assert.equal(hasUsageRow(undefined), false);
+});
+
+t("降级事件归一化：content 缺省给兜底文案，reason 原样透传", () => {
+  assert.equal(normalizeDegraded({}).content, "部分环节未完成");
+  assert.equal(normalizeDegraded({}).reason, "");
+  assert.equal(normalizeDegraded({ content: "Prompt 已产出，但没出图", reason: "未配置图片 API Key" }).content, "Prompt 已产出，但没出图");
+  assert.equal(normalizeDegraded({ content: "Prompt 已产出，但没出图", reason: "未配置图片 API Key" }).reason, "未配置图片 API Key");
+  assert.equal(normalizeDegraded().content, "部分环节未完成");
+});
+
+t("图生图的 usage 事件 cost 是 null（识图成本在服务端，本地拿不到）", () => {
+  const ev = img2imgUsageEvent(1234);
+  assert.equal(ev.type, "usage");
+  assert.equal(ev.cost, null, "cost 必须是 null：写 0 等于对外宣称这次没花钱");
+  assert.notEqual(ev.cost, 0);
+  assert.equal(ev.duration_ms, 1234);
+  assert.ok(ev.note.includes("服务端"), "usage 备注必须说明成本以服务端为准");
+});
+
+t("app.js 的 dispatch 认识 degraded 事件（前端先升级也不会被新事件打崩）", () => {
+  assert.match(APP, /case\s+"degraded"/, "app.js 没有处理 degraded 事件");
+  assert.match(APP, /normalizeDegraded\(ev\)/, "app.js 的 degraded 分支没用共享归一化");
+  assert.match(APP, /case\s+"degraded"[\s\S]{0,400}break;/, "degraded 分支没有 break（会继续往下掉）");
+});
+
+t("app.js 的 usage 渲染用共享口径，且不再把未知成本当 0", () => {
+  assert.match(APP, /hasUsageRow\(usage\)/, "app.js 没用共享的 hasUsageRow");
+  assert.match(APP, /formatUsageCost\(usage\.cost\)/, "app.js 没用共享的 formatUsageCost");
+  assert.doesNotMatch(APP, /usage\.cost\s*\?\?\s*0/, "app.js 又把未知成本当 0 了");
+});
+
+t("app.js 模板详情读 IMG2IMG_FIT，不再读恒为 true 的 supports_image_reference", () => {
+  assert.match(APP, /img2imgFit\(t\.id\)/, "app.js 没走适用性表");
+  const noRealUse = APP.replace(/\/\/[^\n]*supports_image_reference[^\n]*/g, "");
+  assert.doesNotMatch(noRealUse, /supports_image_reference/, "app.js 还在用 supports_image_reference（恒为 true，界面在说假话）");
+});
+
+t("降级气泡是中性样式（不是红色 —— 红色会让用户把已拿到的 Prompt 一起丢掉）", () => {
+  const css = readFileSync(path.join(ROOT, "assets", "app.css"), "utf8");
+  const m = css.match(/\.bubble-degraded\s*\{([^}]*)\}/);
+  assert.ok(m, "app.css 没有 .bubble-degraded");
+  const block = m[1];
+  assert.doesNotMatch(block, /var\(--red/, "降级气泡用了红色 = 与错误条同色，用户会以为整轮失败");
+  assert.match(block, /var\(--slate/, "降级气泡没有用中性色");
+});
+
+t("未知事件类型静默忽略（新前端遇到老服务端 / 老前端遇到新服务端都不崩）", () => {
+  assert.match(APP, /default:\s*\/\/[^\n]*静默忽略[\s\S]{0,240}?break;/, "dispatch 的 default 分支不是静默 break");
+});
+
+/* ─────────────── 45. 图生图尝试（跨端唯一实现，A-1） ─────────────── */
+section("45. 图生图尝试（composeImg2ImgAttempt：图型决策的跨端唯一实现）");
+
+t("支持的图型：rejected=false 且 Prompt 非空", () => {
+  const a = composeImg2ImgAttempt({ templateId: "lifestyle-scene", target: "陶瓷杯", scene: "海边木桌", styleLock: "" });
+  assert.equal(a.rejected, false, `不该被拒：${a.reason}`);
+  assert.ok(a.built.prompt.length > 0, "Prompt 不能是空串");
+  assert.ok(a.built.prompt.includes("Reference image is mandatory"), "缺图生图硬约束句");
+  assert.equal(a.reason, "");
+});
+
+t("不支持的图型（信息图）：rejected=true 且 Prompt 是空串", () => {
+  const a = composeImg2ImgAttempt({ templateId: "infographic", target: "陶瓷杯", scene: "海边木桌", styleLock: "" });
+  assert.equal(a.rejected, true, "信息图靠改原图做不出来，必须被拒");
+  assert.equal(a.built.prompt, "", "被拒时 Prompt 必须是空串（空串绝不能被当成正常 Prompt 发出去）");
+  assert.equal(a.built.meta.img2imgRejected, true);
+  assert.ok(a.reason.length > 0, "被拒必须给出原因（meta.reason）");
+  assert.ok(/信息图/.test(a.reason), `理由应点名图型：${a.reason}`);
+});
+
+t("🔴 空 Prompt 与 img2imgRejected 两个判据取「或」（少一个就等于把空串发出去）", () => {
+  // 构造一个 meta 没标 img2imgRejected、但 prompt 是空串的返回值：两个判据都能抓到。
+  const a = composeImg2ImgAttempt({ templateId: "size-spec", target: "x", scene: "y" });
+  assert.equal(a.rejected, true);
+  assert.equal(a.built.prompt, "");
+  assert.ok(a.reason.length > 0);
+});
+
+t("未知模板 → 保守拒掉（放行的代价是给用户一个别人的产品）", () => {
+  const a = composeImg2ImgAttempt({ templateId: "__not_a_real_template__", target: "x", scene: "y" });
+  assert.equal(a.rejected, true, "查不到模板必须保守拒绝");
+  assert.equal(a.built.prompt, "");
+});
+
+t("图型跟着模板走，不写死 scene（选了模板却不认模板 = 选型白做）", () => {
+  const a = composeImg2ImgAttempt({ templateId: "hero-image", target: "陶瓷杯", scene: "海边木桌", styleLock: "" });
+  assert.equal(a.built.meta.figure, "hero", "hero-image 的图型应是 hero");
+  assert.equal(a.built.meta.figureLabel, "白底主图");
+});
+
+t("🔴 带附件 + 图型不支持 → 改走文生图，并发 degraded 事件说明原因", () => {
+  const events = [];
+  const r = runLocalTurn({
+    message: "帮我给这款陶瓷杯做一张信息图",
+    attachment: { key: "img_ref_001", filename: "ref.jpg" },
+    onEvent: (e) => events.push(e),
+  });
+  assert.notEqual(r.single.meta.mode, "img2img", "被拒的图型不许还走图生图（那是空 Prompt）");
+  assert.ok(r.single.prompt.length > 0, "退回文生图后 Prompt 必须非空");
+  const deg = events.find((e) => e.type === "degraded");
+  assert.ok(deg, "必须发 degraded 事件告诉用户为什么改走文生图");
+  assert.ok(/信息图/.test(String(deg.content)), `降级文案要点名图型：${deg.content}`);
+  assert.ok(deg.reason && deg.reason.length > 0, "降级必须带 reason");
+});
+
+t("带附件 + 图型支持 → 仍然走图生图，且用的是**当轮匹配到的模板**", () => {
+  const r = runLocalTurn({
+    message: "帮我给这款陶瓷杯做一套主图，换个场景",
+    attachment: { key: "img_ref_001", filename: "ref.jpg" },
+    onEvent: () => {},
+  });
+  assert.equal(r.single.meta.mode, "img2img");
+  assert.equal(r.single.meta.templateId, r.templateId, "图生图必须用当轮匹配到的模板，不是写死的 lifestyle-scene");
+  assert.notEqual(r.templateId, "lifestyle-scene", "这个用例本该匹配到别的模板（否则这条断言是空的）");
+});
+
+t("🔴 服务端不再用 `imageKey && vision?.raw` 判定路由（那正是 FM-09 的老坑）", () => {
+  const srv = readFileSync(path.join(ROOT, "server.mjs"), "utf8");
+  // 🔴 先剥掉注释：注释里**要**写清这个老坑长什么样（"旧判定是 imageKey && vision?.raw"），
+  //    不剥注释的话，这条断言会被它自己的说明文字绊倒 —— 断言要查的是**代码**，不是注释。
+  const code = srv.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  assert.doesNotMatch(code, /imageKey\s*&&\s*vision\??\.raw/, "服务端又用「有图 **且** 识图成功」判路由了 → 识图一失败参考图就被架空");
+  // 路由只能有一个来源：编排层的 turn.route（它内部调 pickImageRoute）。
+  // 🔴 服务端曾经自己再判一次并自己 compose 第二份 Prompt，后果是
+  //    "界面显示的 Prompt"与"实际发出去的 Prompt"不是同一段（2026-12-07 实测）。
+  assert.match(code, /const imageRoute = turn\.route/, "服务端没取编排层的路由结论");
+  assert.doesNotMatch(code, /composeImg2ImgAttempt\(/, "服务端又自己拼了一份图生图 Prompt（第二实现）");
+  // 场景描述与组装都在编排层里调（runLocalTurn），服务端**不该**再直接调这两个函数：
+  // 一旦服务端自己调，就会与 ai_response 里那段 Prompt 分叉。
+  assert.doesNotMatch(code, /buildImg2ImgScene\(/, "服务端又自己拼场景描述（第二实现）");
+  assert.match(code, /runLocalTurn\(\{/, "服务端没走编排层");
+});
+
+t("服务端出图分支：上游 502 仍然是 error_message（不许把真错误降级成 degraded）", () => {
+  const srv = readFileSync(path.join(ROOT, "server.mjs"), "utf8");
+  const chat = srv.slice(srv.indexOf("async function handleChat"), srv.indexOf("/* ─────────────────────── 静态资源"));
+  // 允许 catch 里先做出图台账再报错（台账是有意加在 send 之前的），
+  // 但**报错本身**必须仍是 error_message —— 上游 502 是真错误，不是"某一环没跑成"。
+  assert.match(chat, /catch \(e\) \{[\s\S]{0,500}?type: "error_message", content: `生图失败/, "生图失败必须仍然是 error_message");
+  assert.match(chat, /type: "degraded"/, "handleChat 里应有 degraded 分支");
+});
+
+/* ─────────────── 46. C5 路径②③：不建议用的词 ─────────────── */
+section("46. C5 路径②③：不建议用的词（覆盖度 notRecommended / 竞品 avoid 桶）");
+
+t("notRecommended 是并列的新字段，unused 数组**形状原样不变**", () => {
+  const r = analyzeCoverage({ title: "Cat Bed" }, { keywords: "cat bed, dog bed" });
+  assert.ok(Array.isArray(r.unused), "unused 必须仍是数组");
+  assert.ok(r.unused.every((x) => typeof x === "string"), "unused 必须仍是字符串数组（前端与 MCP 依赖它）");
+  assert.ok(Array.isArray(r.notRecommended), "notRecommended 必须是数组");
+  assert.ok(r.notRecommended.every((x) => x && typeof x.term === "string"), "每条要有 term");
+  assert.ok(r.notRecommended.every((x) => typeof x.weight === "number" && Number.isFinite(x.weight)), "每条要有数字权重");
+  assert.ok(r.notRecommended.every((x) => typeof x.reason === "string" && x.reason.length > 0), "每条要有理由");
+});
+
+t("notRecommended 的 weight 就是该词命中字段的 FIELD_WEIGHT 求和（不新造权重表）", () => {
+  const listing = { title: "Cat Bed", bullets: ["soft"], searchTerms: "warm" };
+  const r = analyzeCoverage(listing, { keywords: "cat bed, soft, warm, unusedword" });
+  const byTerm = new Map(r.notRecommended.map((x) => [x.term, x.weight]));
+  // title 3
+  assert.equal(byTerm.get("cat bed"), 3, `标题应为 3，实际 ${byTerm.get("cat bed")}`);
+  // bullets 2
+  assert.equal(byTerm.get("soft"), 2, `五点应为 2，实际 ${byTerm.get("soft")}`);
+  // searchTerms 1
+  assert.equal(byTerm.get("warm"), 1, `后台词应为 1，实际 ${byTerm.get("warm")}`);
+  // 一个都没命中 → 0
+  assert.equal(byTerm.get("unusedword"), 0, `没命中的词权重应为 0，实际 ${byTerm.get("unusedword")}`);
+});
+
+t("notRecommended 的 reason 覆盖三种口径（未使用 / 只在后台词 / 已在可见文案）", () => {
+  const listing = { title: "Cat Bed", bullets: ["soft"], searchTerms: "warm" };
+  const r = analyzeCoverage(listing, { keywords: "cat bed, warm, unusedword" });
+  const byTerm = new Map(r.notRecommended.map((x) => [x.term, x.reason]));
+  assert.match(String(byTerm.get("unusedword")), /候选中未使用/, `未使用的理由：${byTerm.get("unusedword")}`);
+  assert.match(String(byTerm.get("warm")), /只在后台词里/, `后台词的理由：${byTerm.get("warm")}`);
+  assert.match(String(byTerm.get("cat bed")), /已在可见文案出现/, `已在标题的理由：${byTerm.get("cat bed")}`);
+});
+
+t("🔴 真缺口（竞品在打、我完全没有）**不在** notRecommended 里 —— 那些是要用的", () => {
+  const listing = { title: "Acme Dog Harness" };
+  const competitor = "Anti-pull harness for small dogs.";
+  const r = analyzeCoverage(listing, { keywords: "anti-pull", competitorText: competitor });
+  assert.ok(r.gaps.includes("anti-pull"), "anti-pull 应该是真缺口");
+  assert.ok(!r.notRecommended.some((x) => x.term === "anti-pull"), "把真缺口列进「不建议用」会直接误导用户不埋核心词");
+});
+
+t("notRecommendedReason 是单一实现（三档理由不另写一套）", () => {
+  assert.equal(notRecommendedReason({ score: 0, hit: {} }), "候选中未使用，优先级最低");
+  assert.equal(notRecommendedReason({ score: 1, hit: { searchTerms: "x" } }), "只在后台词里，权重最低");
+  assert.equal(notRecommendedReason({ score: 3, hit: { title: "x" } }), "已在可见文案出现，重复埋词不增加索引权重");
+  assert.equal(notRecommendedReason({ score: 2, hit: { bullets: "x" } }), "已在可见文案出现，重复埋词不增加索引权重");
+});
+
+t("覆盖度 note 里说明了「不建议使用的词也带权重与理由」", () => {
+  const r = analyzeCoverage({ title: "Cat Bed" }, { keywords: "cat bed" });
+  assert.match(r.note, /不建议使用的词/, `note 里没提：${r.note.slice(-80)}`);
+});
+
+t("🔴 竞品建议：'低优先，可不加' 从 backend 桶**移出**，单独进 avoid 桶", () => {
+  const g = CKW.groupByAdvice([
+    { term: "a", advice: "必埋标题前段" },
+    { term: "b", advice: "放标题中后段" },
+    { term: "c", advice: "标题或五点，作补充" },
+    { term: "d", advice: "放五点/后台词" },
+    { term: "e", advice: "差异化长尾，可放后台词" },
+    { term: "f", advice: "低优先，可不加" },
+  ]);
+  assert.deepEqual(g.must, ["a"]);
+  assert.deepEqual(g.mid, ["b"]);
+  assert.deepEqual(g.tail, ["c"]);
+  assert.deepEqual(g.backend, ["d", "e"], "backend 只留「建议放后台词」的两类");
+  assert.deepEqual(g.avoid, ["f"], "'低优先，可不加' 必须单独成桶");
+});
+
+t("竞品建议：原 4 个桶的键名与结构不变（只多一个 avoid）", () => {
+  const g = CKW.groupByAdvice([]);
+  assert.deepEqual(Object.keys(g).sort(), ["avoid", "backend", "mid", "must", "tail"]);
+  for (const k of ["must", "mid", "tail", "backend", "avoid"]) {
+    assert.ok(Array.isArray(g[k]), `${k} 必须是数组`);
+  }
+});
+
+t("竞品建议：advice 取值集合没被改（只做分桶，不动生产端的文案）", () => {
+  const src = readFileSync(path.join(ROOT, "assets", "competitor-keywords.js"), "utf8");
+  for (const a of ["必埋标题前段", "放标题中后段", "标题或五点，作补充", "放五点/后台词", "差异化长尾，可放后台词", "低优先，可不加"]) {
+    assert.ok(src.includes(a), `advice 文案被改了或丢了：${a}`);
+  }
+});
+
+/* ─────────────── 47. C8：词库采集的成本字段落进 history ─────────────── */
+section("47. C8：history 摘要里的预算与耗时（写入处合并，不改 digestOf 契约）");
+
+t("🔴 digestOf() 的签名没被改（tools/keywords-selftest.mjs 依赖它）", () => {
+  const src = readFileSync(path.join(ROOT, "assets", "keyword-vault.js"), "utf8");
+  const m = src.match(/export function digestOf\(([^)]*)\)/);
+  assert.ok(m, "digestOf 不见了");
+  assert.equal(m[1].trim(), "snap, { topTerms = 800, asinPerCat = 30 } = {}", `digestOf 签名被改了：${m[1]}`);
+});
+
+t("collect-keywords 在**写入处**合并三个顶层标量（budgetPlanned / budgetUsed / elapsedMs）", () => {
+  const src = readFileSync(path.join(ROOT, "tools", "collect-keywords.mjs"), "utf8");
+  assert.match(src, /budgetPlanned,/, "history 摘要里没有 budgetPlanned");
+  assert.match(src, /budgetUsed:\s*Math\.max\(0,\s*budgetPlanned\s*-\s*budget\)/, "budgetUsed 不是「初值 - 剩余」");
+  assert.match(src, /elapsedMs:\s*Math\.max\(0,\s*Date\.now\(\)\s*-\s*siteStarted\)/, "elapsedMs 不是采集开始/结束之差");
+  assert.match(src, /\.\.\.digestOf\(snap\)/, "history 摘要不是基于 digestOf 合并的");
+});
+
+t("🔴 预算相关的既有口径一个字没动（不许安静地少跑）", () => {
+  const src = readFileSync(path.join(ROOT, "tools", "collect-keywords.mjs"), "utf8");
+  assert.match(src, /budgetPlanned = opt\.maxRequests == null \? rootsPlanned \+ deepPlanned : opt\.maxRequests/, "budgetPlanned 的推导被改了");
+  assert.match(src, /预算跳过/, "预算跳过提示被删了");
+  assert.match(src, /budget:\s*budgetPlanned,\s*budgetSource/, "latest 里的 budget/budgetSource 被删了");
+});
+
 /* ─────────────── 汇总 ─────────────── */
 process.stdout.write(`\n${"─".repeat(60)}\n`);
 process.stdout.write(`共 ${pass + fail} 条断言：通过 ${pass}，失败 ${fail}\n`);
@@ -30133,9 +35575,9 @@ process.stdout.write(`全部通过 ✓\n`);
 
 #### `tools/verify-server.mjs`
 
-> 297 条断言：真起服务打接口（SSRF / 目录穿越 / Host / 同源 / 配置原子写 / 打包下载 / 外部数据源门禁 / 无账号时的示例数据 / 词根覆盖层 / CSV 导出 / 历史对比）
+> 357 条断言：真起服务打接口（SSRF / 目录穿越 / Host / 同源 / 配置原子写 / 打包下载 / 外部数据源门禁 / 无账号时的示例数据 / 词根覆盖层 / CSV 导出 / 历史对比）
 >
-> 1216 行｜71.3 KB｜sha256:094c571b8f
+> 1706 行｜103.9 KB｜sha256:b742cba29f
 
 ````javascript
 #!/usr/bin/env node
@@ -30156,6 +35598,7 @@ process.stdout.write(`全部通过 ✓\n`);
  */
 import { spawn } from "node:child_process";
 import http from "node:http";
+import net from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -30168,8 +35611,34 @@ import { inspectZip } from "../assets/zip.js";
 // 站点/类目清单只从模块读，不在本脚本里写第二份数字 —— 否则改了模块这里不报错
 import { SITE_CODES, CATS, SITES, DEFAULT_SITE } from "../assets/bestsellers.js";
 
+// 🔴 回归里关掉 429 退避重试：让"上游被调了几次"可数，也省掉每次 1.2s 的等待。
+process.env.UPSTREAM_RETRY = "0";
 const HERE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PORT = 8791;
+// 🔴 端口预检：本套件会起好几个临时服务（PORT、PORT+4、PORT+5、PORT+6、PORT+9、PORT+11、PORT+13、PORT+15）。
+//    只要其中一个被别人占了（上一轮遗留的无头浏览器最常见），请求就会打到**那个**服务上，
+//    拿到 404 之类的假红 —— 看着像代码坏了，其实是环境问题。
+//    所以开跑前先逐个探一遍，占用就直接退出并说清是谁的锅，不让假红混进结果里。
+const USED_PORTS = [PORT, PORT + 1, PORT + 4, PORT + 5, PORT + 6, PORT + 9, PORT + 11, PORT + 13, PORT + 15,
+  PORT + 17, PORT + 18, PORT + 19, PORT + 21];
+async function portBusy(p) {
+  return new Promise((resolve) => {
+    const s = net.createServer();
+    s.once("error", () => resolve(true));
+    s.once("listening", () => s.close(() => resolve(false)));
+    s.listen(p, "127.0.0.1");
+  });
+}
+{
+  const busy = [];
+  for (const p of USED_PORTS) if (await portBusy(p)) busy.push(p);
+  if (busy.length) {
+    console.error(`✗ 端口被占用：${busy.join("、")}（本套件需要这些端口）。`);
+    console.error("  多半是上一轮残留的进程（无头浏览器 / 临时服务）。先把它关掉再跑。");
+    console.error("  Windows: netstat -ano | findstr :8791 然后 taskkill /PID <pid> /F");
+    process.exit(2);
+  }
+}
 const ENV_LOCAL = path.join(HERE, ".env.local");
 // 🔴 第 5 节要往"图片库目录"里写一个临时图再删掉。那目录默认是用户的 data/gen
 //    （真实生图结果）。所以整块重定向到临时目录：本脚本从头到尾不碰用户真实数据，
@@ -30628,7 +36097,9 @@ try {
     const hj = await (await rq("/api/health")).json();
     ck("health 明确回报 readonly:true（界面据此先说不可用）", hj.capabilities?.readonly === true, JSON.stringify(hj.capabilities));
 
-    for (const [m, p] of [["POST", "/api/config"], ["POST", "/api/upload"], ["POST", "/api/image"], ["POST", "/api/vision"], ["POST", "/api/llm"]]) {
+    for (const [m, p] of [["POST", "/api/config"], ["POST", "/api/upload"], ["POST", "/api/image"], ["POST", "/api/vision"], ["POST", "/api/llm"],
+                          // Agent 路由会调模型（花额度）与出网抓榜单，演示版一律关
+                          ["POST", "/api/agent/run"], ["POST", "/api/agent/stream"]]) {
       const r = await rq(p, m, {});
       ck(`${m} ${p} → 403`, r.status === 403, `status=${r.status}`);
     }
@@ -30792,8 +36263,17 @@ try {
    * 这里真起一个"慢上游"，客户端中途 destroy，看上游连接是否被掐断。
    */
   console.log("\n7. 断连取消：客户端断开 → 上游请求被中止");
-  const MOCK_PORT = PORT + 2;
-  const APP_PORT = PORT + 3;
+  // 🔴 端口别写死成 PORT+2 / PORT+3。本机浏览器（Edge 会占 8794）或上一次没退干净的
+  //    node 进程占住端口时，server.mjs 启动即 EADDRINUSE 退出，请求变成 404，
+  //    于是这里报「上游没被调用」—— 看起来像代码坏了，其实只是端口被占。
+  //    改成先向系统要两个空闲端口，这类假红就再也不会出现。
+  const freePort = () => new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); });
+  });
+  const MOCK_PORT = await freePort();
+  const APP_PORT = await freePort();
   let upstreamStarted = false;
   let upstreamAborted = false;
   const mock = http.createServer((req, res) => {
@@ -30893,6 +36373,14 @@ try {
   // 后缀骗人但内容是真的：必须按内容落盘成 .png（不是按 filename 的 .jpg）
   const rMismatch = await uploadFile(PNG_1X1, "image/jpeg", "lying.jpg");
   ck("文件名/声明类型与内容不符时，以内容为准（落盘 .png）", rMismatch.status === 200 && /\.png$/.test(String(rMismatch.body.key || "")), String(rMismatch.body.key || ""));
+
+  /* 🔴 2026-12-07 修：filename 在 `Content-Disposition: form-data; name="file"; filename="x.png"` 里，
+   *    不是独立一行 `filename:`。原来用 headerValue(headers,"filename") 永远取不到，
+   *    originalName 恒为 "upload" —— 界面上传的图全都叫 "upload"。 */
+  const rNamed = await uploadFile(PNG_1X1, "image/png", "my product shot.png");
+  ck("originalName 保留用户原始文件名（不是恒为 upload）", rNamed.body.originalName === "my product shot.png", String(rNamed.body.originalName));
+  const rTrav = await uploadFile(PNG_1X1, "image/png", "../../etc/passwd.png");
+  ck("originalName 去掉路径，只留基名（不带 ../）", rTrav.body.originalName === "passwd.png", String(rTrav.body.originalName));
 
   /* ── 8b. IP 钉死：关闭 DNS rebinding 的 TOCTOU 窗口 ────────────────
    * 原来的漏洞：assertPublicUrl 解析一次判内网，fetch 再解析一次才连 ——
@@ -31293,6 +36781,14 @@ console.log("\n11c. AI 能力未配置 → 400 not-configured（不是 500） / 
     ck("带可执行的 hint（说清去哪配、不配也不影响本地规则）",
       typeof llmBody.hint === "string" && llmBody.hint.length > 10 && /不影响/.test(llmBody.hint), String(llmBody.hint));
 
+    // 🔴 2026-12-07：字段名写成 prompt（不是 user）时，原来会一路打到上游，
+    //    拿回智谱的「未正常接收到 prompt 参数」—— 把"你参数写错了"伪装成"服务商挂了"，还白烧一次额度。
+    const llmBad = await post12("/api/llm", { prompt: "hi" });
+    const llmBadBody = await llmBad.json();
+    ck("🔴 /api/llm 缺 user 字段 → 400 bad-request（不出网、不烧额度）",
+      llmBad.status === 400 && llmBadBody.code === "bad-request", `${llmBad.status} ${JSON.stringify(llmBadBody).slice(0, 160)}`);
+    ck("报错点名了正确字段名（user，不是 prompt）", /user/.test(String(llmBadBody.error || "")), String(llmBadBody.error));
+
     const vis = await post12("/api/vision", { imageKey: "gen/probe.png" });
     const visBody = await vis.json();
     ck("POST /api/vision 未配置 → 400 + not-configured（识图与出图共用同一套配置）",
@@ -31317,7 +36813,9 @@ console.log("\n11c. AI 能力未配置 → 400 not-configured（不是 500） / 
     cwd: HERE,
     env: { ...process.env, PORT: String(P13), HOST: "127.0.0.1",
       LISTING_DATA: dir13, LISTING_KEYWORDS: path.join(dir13, "keywords"), LISTING_ENV_DIR: dir13,
-      CHAT_BASE_URL: `http://127.0.0.1:${P13 + 1}`, CHAT_MODEL: "stub-model", CHAT_API_KEY: "stub-key" },
+      CHAT_BASE_URL: `http://127.0.0.1:${P13 + 1}`, CHAT_MODEL: "stub-model", CHAT_API_KEY: "stub-key",
+      // 🔴 出图与识图也指到同一个桩：三处"调上游"的接口必须同一套错误语义。
+      IMG_BASE_URL: `http://127.0.0.1:${P13 + 1}`, IMG_API_KEY: "stub-key", IMG_MODEL: "glm-image" },
     stdio: "ignore",
   });
   const stub2 = http.createServer((req, res) => {
@@ -31335,11 +36833,445 @@ console.log("\n11c. AI 能力未配置 → 400 not-configured（不是 500） / 
       r.status === 502 && b.code === "upstream", `status=${r.status} ${JSON.stringify(b).slice(0, 160)}`);
     ck("502 的 error 里保留上游状态码（排查时要看得见 401，不能只说「调用失败」）",
       /HTTP 401/.test(String(b.error)), String(b.error).slice(0, 120));
+
+    // 🔴 出图走的是同一条"调上游"的路，语义必须一模一样。
+    //    （2026-12-07 实测发现的缺陷：/api/image 上游 401 原来回的是**没有 code 的 500**。）
+    const img = await fetch(`http://127.0.0.1:${P13}/api/image`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "a mug" }),
+    });
+    const ib = await img.json().catch(() => ({}));
+    ck("🔴 POST /api/image 上游 401 → 502 + code=upstream（与 /api/llm 同一语义，不能是 500）",
+      img.status === 502 && ib.code === "upstream" && ib.ok === false,
+      `status=${img.status} ${JSON.stringify(ib).slice(0, 160)}`);
+    ck("/api/image 的 502 里也保留上游状态码（能看见 401 才排得清）",
+      /HTTP 401/.test(String(ib.error)), String(ib.error).slice(0, 120));
   } finally {
     srv13.kill();
     await new Promise((r) => setTimeout(r, 250));
     stub2.close();
     try { fs.rmSync(dir13, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+
+  /* ── 11d. 网络层失败也是上游挂了 → 502 upstream（不是本站 500）─────────
+   * 🔴 这一类是以前**完全漏掉**的：fetch 直接抛（DNS 失败 / 拒绝连接 / 超时）时，
+   *    错误是裸 Error，一冒到最外层就变成 500 —— 本站替上游背了锅，
+   *    监控会误告警本站，调用方也会无脑重试（重试也没用，域名就是连不上）。
+   *    这里用"指向一个没人监听的端口"构造连不上的场景。
+   */
+  console.log("\n11d. 上游连不上 → 502 + code=upstream（网络层失败也不能报 500）");
+  {
+    const P15 = PORT + 15;
+    const dir15 = fs.mkdtempSync(path.join(os.tmpdir(), "clx-verify-net-"));
+    fs.mkdirSync(path.join(dir15, "gen"), { recursive: true });
+    const PNG_1X1 = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    fs.writeFileSync(path.join(dir15, "gen", "probe.png"), PNG_1X1);
+    // P15 + 9 端口故意没人监听 → ECONNREFUSED
+    const srv15 = spawn(process.execPath, [path.join(HERE, "server.mjs")], {
+      cwd: HERE,
+      env: { ...process.env, PORT: String(P15), HOST: "127.0.0.1",
+        LISTING_DATA: dir15, LISTING_KEYWORDS: path.join(dir15, "keywords"), LISTING_ENV_DIR: dir15,
+        CHAT_BASE_URL: `http://127.0.0.1:${P15 + 9}`, CHAT_MODEL: "stub-model", CHAT_API_KEY: "stub-key",
+        IMG_BASE_URL: `http://127.0.0.1:${P15 + 9}`, IMG_API_KEY: "stub-key", IMG_MODEL: "glm-image" },
+      stdio: "ignore",
+    });
+    try {
+      await new Promise((r) => setTimeout(r, 1400));
+      const post15 = (p, body) => fetch(`http://127.0.0.1:${P15}${p}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+
+      for (const [name, p, body] of [
+        ["/api/image", "/api/image", { prompt: "a mug" }],
+        ["/api/llm", "/api/llm", { user: "hi" }],
+        ["/api/vision", "/api/vision", { imageKey: "gen/probe.png" }],
+      ]) {
+        const r = await post15(p, body);
+        const b = await r.json().catch(() => ({}));
+        ck(`🔴 POST ${name} 连不上上游 → 502 + code=upstream（不是本站 500）`,
+          r.status === 502 && b.code === "upstream" && b.ok === false,
+          `status=${r.status} ${JSON.stringify(b).slice(0, 160)}`);
+        ck(`POST ${name} 的网络层失败文案说人话（不能只丢一句 fetch failed）`,
+          /上游请求失败/.test(String(b.error)), String(b.error).slice(0, 120));
+      }
+    } finally {
+      srv15.kill();
+      await new Promise((r) => setTimeout(r, 250));
+      try { fs.rmSync(dir15, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  }
+}
+
+/* ── 12. Agent 路由：规划 → 执行 → SSE（含断线续传）─────────────
+ * 这一节验的是**接线**，不是规划质量：规划逻辑的断言在 tools/agent-selftest.mjs。
+ * 这里只盯四件接线错了才会发生的事：
+ *   ① 没配模型也必须能跑（否则"本地优先"就是句空话）；
+ *   ② 规划失败是业务结果（200 + ok:false），不是 500；
+ *   ③ SSE 的 id 单调递增，断线重连**不重跑**（重跑 = 重复出网 + 重复花额度）；
+ *   ④ 只读演示版必须 403（已在第 6 节写门里覆盖）。
+ */
+console.log("\n12. Agent 路由：无模型也能跑 / 规划失败不 500 / SSE 续传不重跑");
+{
+  const P14 = PORT + 13;
+  const dir14 = fs.mkdtempSync(path.join(os.tmpdir(), "clx-verify-agent-"));
+  const srv14 = spawn(process.execPath, [path.join(HERE, "server.mjs")], {
+    cwd: HERE,
+    env: { ...process.env, PORT: String(P14), HOST: "127.0.0.1",
+      LISTING_DATA: dir14, LISTING_KEYWORDS: path.join(dir14, "keywords"),
+      LISTING_ENV_DIR: dir14,           // 空目录 → 一定没有模型
+      CHAT_BASE_URL: "", CHAT_API_KEY: "", CHAT_MODEL: "", IMG_BASE_URL: "", IMG_API_KEY: "", IMG_MODEL: "" },
+    stdio: "ignore",
+  });
+  const post14 = (p, body, extraHeaders = {}) => fetch(`http://127.0.0.1:${P14}${p}`, {
+    method: "POST", headers: { "content-type": "application/json", ...extraHeaders }, body: JSON.stringify(body),
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 1400));
+    const listing = { title: "Montessori Busy Board for Toddlers", bullets: ["sensory toy for kids"] };
+
+    const noGoal = await post14("/api/agent/run", {});
+    ck("POST /api/agent/run 缺 goal → 400（参数问题不是服务故障）", noGoal.status === 400, `status=${noGoal.status}`);
+
+    const run = await post14("/api/agent/run", { goal: "帮我质检这条 listing", ctx: { listing } });
+    const rb = await run.json().catch(() => ({}));
+    ck("🔴 没配模型也能出计划并跑完（规则兜底）", run.status === 200 && rb.ok === true, `status=${run.status} ${JSON.stringify(rb).slice(0, 200)}`);
+    ck("plan_source=rules 且写明为什么退规则", rb.plan_source === "rules" && /未配置模型/.test(String(rb.fallback_reason)), `${rb.plan_source} / ${rb.fallback_reason}`);
+    ck("计划里的两步都真跑了（不是只回一张计划就结束）",
+      Array.isArray(rb.steps) && rb.steps.length === 2 && rb.steps.every((s) => s.status === "ok"),
+      JSON.stringify(rb.steps?.map((s) => s.status)));
+    ck("结果带证据且每条都有 source", Array.isArray(rb.evidence) && rb.evidence.length > 0 && rb.evidence.every((e) => e.source), String(rb.evidence?.length));
+    ck("每步都有 cost_ms 测量值", rb.steps.every((s) => typeof s.cost_ms === "number"), JSON.stringify(rb.steps?.map((s) => s.cost_ms)));
+
+    const unknownIntent = await post14("/api/agent/run", { goal: "今天天气怎么样" });
+    const ub = await unknownIntent.json().catch(() => ({}));
+    ck("🔴 听不懂的需求 → 200 + ok:false + stage=plan（不是 500，也不是假装成功）",
+      unknownIntent.status === 200 && ub.ok === false && ub.stage === "plan",
+      `status=${unknownIntent.status} ${JSON.stringify(ub).slice(0, 160)}`);
+    ck("失败时给 problems 而不是空 error", Array.isArray(ub.problems) && ub.problems.length > 0, JSON.stringify(ub.problems));
+
+    // SSE：读全文再切事件
+    const sse = await post14("/api/agent/stream", { goal: "帮我质检这条 listing", runId: "vtest01", ctx: { listing } });
+    const raw = await sse.text();
+    const events = raw.split("\n\n").filter((x) => x.includes("data:")).map((chunk) => {
+      const idm = chunk.match(/^id: (\d+)/m);
+      const dm = chunk.match(/^data: (.+)$/m);
+      // 🔴 用 sse_id 而不是 id：步骤事件自己也带 id（步骤名），spread 会把 SSE 的序号覆盖掉
+      return { sse_id: Number(idm?.[1] || 0), ...JSON.parse(dm?.[1] || "{}") };
+    });
+    const types = events.map((e) => e.type);
+    ck("SSE Content-Type 是 text/event-stream", /text\/event-stream/.test(sse.headers.get("content-type") || ""), String(sse.headers.get("content-type")));
+    ck("事件序列：run_start → plan_ready → step_* → run_done",
+      types[0] === "run_start" && types[1] === "plan_ready" && types.at(-1) === "run_done", types.join(","));
+    ck("每个事件都带单调递增的 SSE id", events.every((e, i) => e.sse_id === i + 1), events.map((e) => e.sse_id).join(","));
+    ck("步骤事件成对出现（start 与 ok 数量相等）",
+      types.filter((t) => t === "step_start").length === types.filter((t) => t === "step_ok").length, types.join(","));
+
+    // 断线续传：只补发没收到的那几条
+    const resume = await post14("/api/agent/stream?last_event_id=3", { goal: "帮我质检这条 listing", runId: "vtest01", ctx: { listing } });
+    const raw2 = await resume.text();
+    const ev2 = raw2.split("\n\n").filter((x) => x.includes("data:")).map((chunk) => Number(chunk.match(/^id: (\d+)/m)?.[1] || 0));
+    ck("🔴 续传只补发 id>3 的事件（不重跑、不重发）", ev2.length > 0 && ev2.every((id) => id > 3), ev2.join(","));
+    ck("续传的条数比全量少（证明没有整段重放）", ev2.length < events.length, `${ev2.length} < ${events.length}`);
+    ck("续传补到最后一条即结束（run_done 收到过就不会再跑）", ev2.at(-1) === events.at(-1).sse_id, `${ev2.at(-1)} vs ${events.at(-1).sse_id}`);
+
+    // 记忆：跑过之后历史里要有这条（trace 面板靠它，也证明 data/agent 真的写对了地方）
+    const hist = await fetch(`http://127.0.0.1:${P14}/api/agent/history?limit=5`);
+    const hb = await hist.json().catch(() => ({}));
+    ck("GET /api/agent/history → 200 且是数组", hist.status === 200 && Array.isArray(hb.runs), `status=${hist.status} ${JSON.stringify(hb).slice(0, 120)}`);
+    ck("跑过的任务出现在历史里（记忆真的落盘了）", (hb.runs || []).some((r) => /质检/.test(r.goal || "")), JSON.stringify((hb.runs || []).map((r) => r.goal).slice(0, 3)));
+    ck("历史里不存产出内容（只留状态与耗时）", (hb.runs || []).every((r) => !("outputs" in r)), JSON.stringify(Object.keys((hb.runs || [])[0] || {})));
+    ck("记忆文件落在 LISTING_DATA 下（没写进项目真实 data/）", fs.existsSync(path.join(dir14, "agent", "memory.json")), path.join(dir14, "agent"));
+
+    // 多轮：带 answers 再跑一次，会话里应记两轮
+    const multi = await post14("/api/agent/run", { goal: "帮我质检这条 listing", ctx: { listing }, sessionId: "vsess1", answers: { choice: "蒙氏板" } });
+    const mb = await multi.json().catch(() => ({}));
+    ck("带 answers + sessionId 再跑 → 200 且成功", multi.status === 200 && mb.ok === true, `status=${multi.status} ${JSON.stringify(mb).slice(0, 160)}`);
+    ck("回包带 critique（界面能显示评审结论）", mb.critique && typeof mb.critique.ok === "boolean", JSON.stringify(mb.critique).slice(0, 120));
+    ck("回包带 replan_count（有界重规划可观测）", mb.replan_count === 0, String(mb.replan_count));
+
+    // 未知 runId：从头跑，而不是返回空（否则界面会永远转圈）
+    const fresh = await post14("/api/agent/stream?last_event_id=99", { goal: "帮我质检这条 listing", runId: "vtest99", ctx: { listing } });
+    const raw3 = await fresh.text();
+    ck("未知 runId + last_event_id → 从头跑（不是空响应）", raw3.includes("run_start"), raw3.slice(0, 120));
+  } finally {
+    srv14.kill();
+    await new Promise((r) => setTimeout(r, 250));
+    try { fs.rmSync(dir14, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
+/* ── 13. 图生图链路：FM-09 修复 / degraded 中性 / usage 成本三态 ────
+ * 🔴 这一节**真起服务 + 真发请求**，不 grep 源码 ——
+ *    FM-09 属于"看源码觉得没问题、跑起来才暴露"的那一类缺陷：
+ *    旧判定是 `imageKey && vision?.raw ? 走图生图 : 退回文生图`，
+ *    一眼看过去没毛病，可它意味着"识图一失败，参考图就被架空" ——
+ *    用户以为模型在改自己的产品，实际模型从零设计了一个新产品（最贵的一类失败）。
+ *    只有让识图**真的失败一次**，才看得出参考图有没有被架空。
+ *
+ * 🔴 为什么用本地桩上游：真连上游要花钱，而且"上游恰好失败"不可控、不可重复。
+ *    桩把"识图失败"变成一个**每次都能构造**的场景。
+ */
+console.log("\n13. 图生图链路：识图失败仍走图生图（FM-09）/ degraded 中性 / usage 成本三态");
+
+/** SSE 文本 → 事件数组（只取 data: 行，忽略 ping 与 [DONE]）。 */
+const parseSSE = (raw) => String(raw || "").split("\n")
+  .filter((l) => l.startsWith("data:"))
+  .map((l) => { try { return JSON.parse(l.slice(5).trim()); } catch { return null; } })
+  .filter((e) => e && typeof e === "object" && e.type && e.type !== "[DONE]");
+
+{
+  const P16 = PORT + 17;
+  const dir16 = fs.mkdtempSync(path.join(os.tmpdir(), "clx-verify-i2i-"));
+  fs.mkdirSync(path.join(dir16, "uploads"), { recursive: true });
+  fs.mkdirSync(path.join(dir16, "gen"), { recursive: true });
+  const PNG_1X1 = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  fs.writeFileSync(path.join(dir16, "uploads", "ref.png"), PNG_1X1);
+
+  // 桩上游：识图（/chat/completions）**故意失败**；出图（/images/generations）正常并记录收到的 Prompt。
+  const seen = { vision: 0, imagePayloads: [] };
+  const mock = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      if (req.url.includes("/chat/completions")) {
+        seen.vision++;
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "stub vision refuses" } }));
+        return;
+      }
+      if (req.url.includes("/images/generations")) {
+        try { seen.imagePayloads.push(JSON.parse(body || "{}")); } catch { seen.imagePayloads.push({}); }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ b64_json: PNG_1X1.toString("base64") }] }));
+        return;
+      }
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end("{}");
+    });
+  });
+  await new Promise((r) => mock.listen(P16 + 1, "127.0.0.1", r));
+
+  const srv16 = spawn(process.execPath, [path.join(HERE, "server.mjs")], {
+    cwd: HERE,
+    env: { ...process.env, PORT: String(P16), HOST: "127.0.0.1",
+      LISTING_DATA: dir16, LISTING_KEYWORDS: path.join(dir16, "keywords"), LISTING_ENV_DIR: dir16,
+      CHAT_BASE_URL: "", CHAT_API_KEY: "", CHAT_MODEL: "",
+      IMG_BASE_URL: `http://127.0.0.1:${P16 + 1}`, IMG_API_KEY: "stub-key", IMG_MODEL: "glm-image",
+      IMG_API_MODE: "sync",
+      // 🔴 显式声明"这个上游收参考图"：默认（不配）时服务端**不发**图片，
+      //    本节验的是"上游支持时 FM-09 修得对不对"，所以要把它打开。
+      IMG_IMG2IMG_FIELD: "image_urls" },
+    stdio: "ignore",
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 1400));
+    const res16 = await fetch(`http://127.0.0.1:${P16}/api/chat`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "帮我给这款陶瓷杯出一张白底主图", imageKey: "uploads/ref.png" }),
+    });
+    const events = parseSSE(await res16.text());
+
+    ck("🔴 识图确实被调用过（否则下面的断言是在验一个没发生的场景）", seen.vision >= 1, `vision 调用 ${seen.vision} 次`);
+    const h16 = await (await fetch(`http://127.0.0.1:${P16}/api/health`)).json();
+    ck("配了 IMG_IMG2IMG_FIELD → health.capabilities.imageToImage 为 true",
+      h16?.capabilities?.imageToImage === true, JSON.stringify(h16?.capabilities || {}).slice(0, 200));
+    ck("识图失败被如实告知用户（warn 级工具结果，不是静默吞掉）",
+      events.some((e) => e.type === "tool_result" && e.name === "vision_analyze" && e.level === "warn"),
+      JSON.stringify(events.filter((e) => e.name === "vision_analyze").map((e) => e.level)).slice(0, 160));
+
+    // ── FM-09 的证伪点：识图失败（vision.raw 为空）时，参考图**不能**被架空 ──
+    ck("🔴 出图请求照常发出去了（识图失败不影响「走哪条路」）",
+      seen.imagePayloads.length === 1, `出图请求 ${seen.imagePayloads.length} 次`);
+    const sentPrompt = String(seen.imagePayloads[0]?.prompt || "");
+    ck("🔴 FM-09：识图失败时仍走 composeImg2ImgPrompt（Prompt 含图生图硬约束句）",
+      /Reference image is mandatory/.test(sentPrompt), sentPrompt.slice(0, 160));
+    ck("🔴 FM-09：Prompt 不是文生图那一份（含 Change target / New scene and styling）",
+      /Change target:/.test(sentPrompt) && /New scene and styling:/.test(sentPrompt),
+      sentPrompt.slice(0, 160));
+    ck("🔴 FM-09：Prompt 里不含文生图的特征块（Subject and scene / Composition, lens and framing）",
+      !/Subject and scene:/.test(sentPrompt) && !/Composition, lens and framing:/.test(sentPrompt),
+      sentPrompt.slice(0, 200));
+    ck("🔴 参考图真的随请求发出去了（image_urls 非空，不只是路由对了）",
+      Array.isArray(seen.imagePayloads[0]?.image_urls) && seen.imagePayloads[0].image_urls.length === 1,
+      JSON.stringify(seen.imagePayloads[0]?.image_urls || []).slice(0, 120));
+    ck("🔴 识图失败时场景描述退回用户话里的主体（不是空的）",
+      /Change target:[\s\S]{0,400}New scene and styling: \S/.test(sentPrompt), sentPrompt.slice(0, 260));
+
+    // ── A-3：出图成功后服务端补发 usage 事件，cost 未知时写 null 不写 0 ──
+    const usages = events.filter((e) => e.type === "usage");
+    const imgUsage = usages.find((u) => /出图/.test(String(u.note || "")));
+    ck("A-3：出图成功后服务端发了 usage 事件（此前服务端从不发）",
+      Boolean(imgUsage), JSON.stringify(usages.map((u) => ({ cost: u.cost, note: u.note }))).slice(0, 200));
+    ck("🔴 A-3：上游没返成本时 cost 是 null，不是 0（0 等于对外宣称「这次没花钱」）",
+      imgUsage && imgUsage.cost === null, JSON.stringify(imgUsage || {}).slice(0, 160));
+    ck("A-3：usage 事件带耗时（duration_ms 是测量值）",
+      imgUsage && Number.isFinite(Number(imgUsage.duration_ms)) && imgUsage.duration_ms >= 0,
+      JSON.stringify(imgUsage || {}).slice(0, 160));
+  } finally {
+    srv16.kill();
+    await new Promise((r) => setTimeout(r, 250));
+    mock.close();
+    try { fs.rmSync(dir16, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
+/* ── 13b. degraded（中性）vs error_message（红色）────────────────────
+ * 🔴 语义区别不是措辞，是**用户该做什么**：
+ *    error_message = 整轮失败 → 用户会把已经拿到的 Prompt 一起丢掉；
+ *    degraded = 流程跑完了，只是这一环没跑成 → Prompt 已经产出并发出去了。
+ */
+console.log("\n13b. degraded 事件：没配 Key / 只读演示版都是「这一环没跑成」，不是整轮失败");
+{
+  const P18 = PORT + 19;
+  const dir18 = fs.mkdtempSync(path.join(os.tmpdir(), "clx-verify-deg-"));
+  fs.mkdirSync(path.join(dir18, "gen"), { recursive: true });
+  const srv18 = spawn(process.execPath, [path.join(HERE, "server.mjs")], {
+    cwd: HERE,
+    env: { ...process.env, PORT: String(P18), HOST: "127.0.0.1",
+      LISTING_DATA: dir18, LISTING_KEYWORDS: path.join(dir18, "keywords"), LISTING_ENV_DIR: dir18,
+      // 🔴 没配图片 API：这一环跑不成，但 Prompt 已经产出并发出去了。
+      CHAT_BASE_URL: "", CHAT_API_KEY: "", CHAT_MODEL: "", IMG_BASE_URL: "", IMG_API_KEY: "", IMG_MODEL: "" },
+    stdio: "ignore",
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 1400));
+    const r18 = await fetch(`http://127.0.0.1:${P18}/api/chat`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "帮我给这款陶瓷杯出一张白底主图" }),
+    });
+    const ev18 = parseSSE(await r18.text());
+    const deg = ev18.find((e) => e.type === "degraded");
+    ck("🔴 没配图片 API → 发的是 degraded 事件（不是 error_message 红条）",
+      Boolean(deg), JSON.stringify(ev18.map((e) => e.type)).slice(0, 200));
+    ck("🔴 这一轮没有 error_message（用户不该以为整轮失败、丢掉已拿到的 Prompt）",
+      !ev18.some((e) => e.type === "error_message"),
+      JSON.stringify(ev18.filter((e) => e.type === "error_message").map((e) => e.content)).slice(0, 160));
+    ck("degraded 带 reason（界面要能说清「哪一环没跑成」）",
+      Boolean(deg && typeof deg.reason === "string" && deg.reason.length > 0), JSON.stringify(deg || {}).slice(0, 160));
+    ck("🔴 Prompt 已经产出并发出去（降级的是出图这一环，不是整轮）",
+      ev18.some((e) => e.type === "ai_response" && /Final Image Prompt/.test(String(e.content || ""))),
+      ev18.filter((e) => e.type === "ai_response").length + " 条 ai_response");
+  } finally {
+    srv18.kill();
+    await new Promise((r) => setTimeout(r, 250));
+    try { fs.rmSync(dir18, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+
+  // 只读演示版：同样不能报 error_message。
+  const P19 = PORT + 21;
+  const dir19 = fs.mkdtempSync(path.join(os.tmpdir(), "clx-verify-ro-"));
+  fs.mkdirSync(path.join(dir19, "gen"), { recursive: true });
+  const srv19 = spawn(process.execPath, [path.join(HERE, "server.mjs")], {
+    cwd: HERE,
+    env: { ...process.env, PORT: String(P19), HOST: "127.0.0.1",
+      LISTING_DATA: dir19, LISTING_KEYWORDS: path.join(dir19, "keywords"), LISTING_ENV_DIR: dir19,
+      LISTING_NO_KEY_WRITE: "1",           // ← 只读演示版
+      CHAT_BASE_URL: "", CHAT_API_KEY: "", CHAT_MODEL: "", IMG_BASE_URL: "", IMG_API_KEY: "", IMG_MODEL: "" },
+    stdio: "ignore",
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 1400));
+    const r19 = await fetch(`http://127.0.0.1:${P19}/api/chat`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "帮我给这款陶瓷杯出一张白底主图" }),
+    });
+    const ev19 = parseSSE(await r19.text());
+    ck("🔴 只读演示版 → 发的也是 degraded 事件（不是 error_message 红条）",
+      ev19.some((e) => e.type === "degraded"), JSON.stringify(ev19.map((e) => e.type)).slice(0, 200));
+    ck("🔴 只读演示版这一轮同样没有 error_message",
+      !ev19.some((e) => e.type === "error_message"),
+      JSON.stringify(ev19.filter((e) => e.type === "error_message").map((e) => e.content)).slice(0, 160));
+  } finally {
+    srv19.kill();
+    await new Promise((r) => setTimeout(r, 250));
+    try { fs.rmSync(dir19, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
+/* ════════════════════════════════════════════════════════════════════
+ * 17. 上游不收参考图时：不许假装图生图（2026-12-07 实测 + 官方文档核实）
+ *
+ * 智谱 /images/generations 的请求体只有 model / prompt / quality / size /
+ * watermark_enabled / user_id，**没有任何图片输入字段**（官方文档「输入模态：文本」）。
+ * 我们原来发的 image_urls 被静默忽略 → 界面显示图生图成功，模型其实没见过那张图。
+ * 这一节锁死三件事：① 能力如实上报 ② 不发无效字段 ③ 明确告诉用户
+ * ════════════════════════════════════════════════════════════════════ */
+{
+  const P17 = 8830, dir17 = fs.mkdtempSync(path.join(os.tmpdir(), "clx-verify-noref-"));
+  fs.mkdirSync(path.join(dir17, "uploads"), { recursive: true });
+  const PNG17 = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  fs.writeFileSync(path.join(dir17, "uploads", "ref.png"), PNG17);
+  const seen17 = { imagePayloads: [], vision: 0 };
+  const mock17 = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      if (req.url.includes("/chat/completions")) {
+        seen17.vision++;
+        res.writeHead(429, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "rate limited" } }));
+        return;
+      }
+      if (req.url.includes("/images/generations")) {
+        try { seen17.imagePayloads.push(JSON.parse(body || "{}")); } catch { seen17.imagePayloads.push({}); }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ b64_json: PNG17.toString("base64") }] }));
+        return;
+      }
+      res.writeHead(404); res.end("{}");
+    });
+  });
+  await new Promise((r) => mock17.listen(P17 + 1, "127.0.0.1", r));
+
+  const srv17 = spawn(process.execPath, [path.join(HERE, "server.mjs")], {
+    cwd: HERE,
+    env: { ...process.env, PORT: String(P17), HOST: "127.0.0.1",
+      LISTING_DATA: dir17, LISTING_KEYWORDS: path.join(dir17, "keywords"), LISTING_ENV_DIR: dir17,
+      CHAT_BASE_URL: "", CHAT_API_KEY: "", CHAT_MODEL: "",
+      IMG_BASE_URL: `http://127.0.0.1:${P17 + 1}`, IMG_API_KEY: "stub-key", IMG_MODEL: "glm-image",
+      IMG_API_MODE: "sync",
+      // 🔴 关键：不配 IMG_IMG2IMG_FIELD（= 默认状态）
+      IMG_IMG2IMG_FIELD: "" },
+    stdio: "ignore",
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 1400));
+    const h17 = await (await fetch(`http://127.0.0.1:${P17}/api/health`)).json();
+    ck("🔴 默认不配 IMG_IMG2IMG_FIELD → capabilities.imageToImage = false",
+      h17?.capabilities?.imageToImage === false, JSON.stringify(h17?.capabilities || {}).slice(0, 200));
+
+    const r17 = await fetch(`http://127.0.0.1:${P17}/api/chat`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "给这款宠物饮水机生成一张居家客厅场景图", imageKey: "uploads/ref.png" }),
+    });
+    const ev17 = parseSSE(await r17.text());
+
+    ck("🔴 上游不收图时明确告知用户（degraded，reason=上游不支持图片输入）",
+      ev17.some((e) => e.type === "degraded" && /不支持图片输入/.test(String(e.reason || ""))),
+      JSON.stringify(ev17.filter((e) => e.type === "degraded").map((e) => e.reason)).slice(0, 200));
+    ck("🔴 不发无效的图片字段（payload 里没有任何 image_url / image_urls）",
+      seen17.imagePayloads.length === 1 &&
+        !("image_url" in seen17.imagePayloads[0]) && !("image_urls" in seen17.imagePayloads[0]),
+      JSON.stringify(seen17.imagePayloads[0] || {}).slice(0, 200));
+    ck("🔴 不再在 Prompt 里写「参考图是唯一事实源」（模型根本收不到图，这是无法执行的命令）",
+      !/Reference image is mandatory/.test(String(seen17.imagePayloads[0]?.prompt || "")),
+      String(seen17.imagePayloads[0]?.prompt || "").slice(0, 160));
+    ck("出图 mode 如实标 txt2img（不假装 img2img）",
+      ev17.some((e) => e.type === "tool_call" && e.name === "generate_image" && e.input?.mode === "txt2img"),
+      JSON.stringify(ev17.filter((e) => e.name === "generate_image").map((e) => e.input)).slice(0, 160));
+  } finally {
+    srv17.kill();
+    await new Promise((r) => setTimeout(r, 250));
+    mock17.close();
+    try { fs.rmSync(dir17, { recursive: true, force: true }); } catch { /* ignore */ }
   }
 }
 
@@ -31358,9 +37290,9 @@ process.exit(fail ? 1 : 0);
 
 #### `tools/browser-selftest.mjs`
 
-> 202 条断言：CDP 驱动无头浏览器，点遍 8 个视图并跑采集→对比闭环、外部数据源的示例入口、词库页默认收起的 6 个折叠区与双覆盖率渲染
+> 218 条断言：CDP 驱动无头浏览器，点遍 5 个视图并跑采集→对比闭环、外部数据源的示例入口、词库页默认收起的 6 个折叠区与双覆盖率渲染
 >
-> 1066 行｜70.3 KB｜sha256:df1a73cfc8
+> 1365 行｜91.4 KB｜sha256:3da0f2f465
 
 ````javascript
 #!/usr/bin/env node
@@ -31412,10 +37344,28 @@ const BROWSERS = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 ];
 
+// 自检里关掉 429 退避重试（不影响被测行为，只是别让等待拖长）
+process.env.UPSTREAM_RETRY = "0";
 let pass = 0, fail = 0;
 const ck = (name, cond, extra = "") => {
   if (cond) { pass++; console.log(`  ✓ ${name}`); }
   else { fail++; console.log(`  ✗ ${name}${extra ? "  " + extra : ""}`); }
+};
+/**
+ * 🔴 联网断言单独计一本账。
+ *
+ * 为什么要分开：这一节要真去抓亚马逊，成功时能验 16 件事，失败时只能验 2 件 ——
+ * 于是**总条数随网络环境浮动**（历史上 219~234 之间跳），"全绿"到底覆盖了什么说不清，
+ * 断言基线（expected-counts.json）也没法固定。
+ *
+ * 现在：成功率相关的那 14 条进 `netPass/netFail`，**不进总数、不影响退出码**，
+ * 但会单独打印 —— 既不让外部世界的抖动冒充"我们的代码坏了"，
+ * 也不把它们静默藏起来（藏起来就是另一种"全绿"的谎）。
+ */
+let netPass = 0, netFail = 0;
+const ckNet = (name, cond, extra = "") => {
+  if (cond) { netPass++; console.log(`  ✓ ${name}`); }
+  else { netFail++; console.log(`  ✗ ${name}${extra ? "  " + extra : ""}`); }
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -31500,7 +37450,9 @@ const srv = spawn(process.execPath, [path.join(HERE, "server.mjs")], {
   env: { ...process.env, PORT: String(PORT), HOST: "127.0.0.1", LISTING_DATA: TMP_DATA,
     // 词库目录也重定向到临时目录（那里没有 latest.json）—— 目的是让"没有词库"这一态
     // 成为**确定性**输入，而不是"取决于本机有没有跑过采集器"。
-    LISTING_KEYWORDS: path.join(TMP_DATA, "keywords") },
+    LISTING_KEYWORDS: path.join(TMP_DATA, "keywords"),
+    // Agent 面板测的是「轨迹能不能画出来」，不是模型快慢。关掉真 LLM 走规则兜底。
+    LISTING_NO_LLM: "1" },
   stdio: "ignore",
 });
 const health = await jget(`http://127.0.0.1:${PORT}/api/health`, 20);
@@ -31511,11 +37463,23 @@ if (!health) {
 }
 console.log(`本地服务：http://127.0.0.1:${PORT}/`);
 
-fs.rmSync(PROFILE, { recursive: true, force: true });
+// 🔴 每次都用**全新** profile，不复用固定目录。两个真实教训：
+//    ① 复用目录时 IndexedDB 里的旧草稿会被页面恢复，于是「初始计数应为 0」变成 17，
+//       断言红得莫名其妙 —— 状态泄漏，不是代码坏了；
+//    ② 上次被强杀时 crashpad 还攥着文件，rmSync 抛 EBUSY 会把整套自检带崩
+//       （现象是一行断言都没跑就退出）。
+//    做法：先尽力清掉历史遗留，再用带 pid 的目录，跑完尽力删。清不掉也照跑。
+for (const d of (() => { try { return fs.readdirSync(os.tmpdir()); } catch { return []; } })()) {
+  if (d.startsWith("clx-browser-selftest-profile")) {
+    try { fs.rmSync(path.join(os.tmpdir(), d), { recursive: true, force: true }); } catch { /* 被占用就留着 */ }
+  }
+}
+const profileDir = `${PROFILE}-${process.pid}`;
+try { fs.mkdirSync(profileDir, { recursive: true }); } catch { /* ignore */ }
 const br = spawn(browserPath, [
   "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
   "--disable-extensions", "--disable-background-networking", "--mute-audio",
-  `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${PROFILE}`,
+  `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${profileDir}`,
   "--window-size=1280,900",
   "about:blank",
 ], { stdio: "ignore" });
@@ -31534,6 +37498,12 @@ try {
   await cdp.send("Runtime.enable");
   await cdp.send("Log.enable");
   await cdp.send("Page.enable");
+  // 🔴 固定视口尺寸。headless 的实际 innerHeight 会受本机缩放/窗口策略影响（实测只有 320px），
+  //    而"弹层不出视口""弹层紧贴按钮"这类断言必须有确定的画布 —— 否则同一份代码
+  //    在不同机器上时红时绿，红色就失去信息量。
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1280, height: 900, deviceScaleFactor: 1, mobile: false,
+  });
 
   const exceptions = () => cdp.events
     .filter((e) => e.method === "Runtime.exceptionThrown")
@@ -31571,7 +37541,7 @@ try {
   console.log("\n1. 主页面（http://）");
   await goto(`http://127.0.0.1:${PORT}/`);
   const booted = await cdp.eval("document.querySelectorAll('#nav button').length");
-  ck("导航按钮渲染出来了（说明模块加载成功）", booted >= 7, `实际 ${booted} 个`);
+  ck("导航按钮渲染出来了（说明模块加载成功）", booted === 5, `实际 ${booted} 个`);
   const status = await cdp.eval("document.getElementById('status').innerText");
   ck("侧栏状态显示「本地服务在线」", /在线/.test(String(status)), JSON.stringify(status));
   ck("欢迎消息渲染到了聊天区", /跨境/.test(String(await cdp.eval("document.getElementById('chatInner').innerText"))));
@@ -31581,7 +37551,7 @@ try {
 
   /* ── 2. 逐个视图点一遍（防"切过去是空白"）────────────────── */
   console.log("\n2. 每个视图都点一遍");
-  const VIEWS = ["chat", "templates", "library", "capture", "listing", "words", "vault", "settings"];
+  const VIEWS = ["chat", "listing", "words", "assets", "settings"];
   for (const v of VIEWS) {
     await cdp.eval(`[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='${v}').click()`);
     await wait(400);
@@ -31589,6 +37559,61 @@ try {
     ck(`切到「${v}」：可见且有内容`, info && info.on && info.len > 30, JSON.stringify(info));
   }
   ck("点完一圈没有未捕获异常", exceptions().length === 0, exceptions().join(" | "));
+
+  /* ── 2a. 合并后的子入口：模板面板 / 产出 tab / 旧深链 ─────────────
+   * 合并最容易出的错不是"多画一个页面"，而是"东西在里面但打不开"。
+   * 这三条分别盯：面板能开合、tab 互斥、旧链接还能落到正确位置。
+   */
+  console.log("\n2a. 合并后的子入口（模板面板 / 产出 tab / 旧深链）");
+  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='chat').click()");
+  await wait(250);
+  const tplPanel = await cdp.eval(`(()=>{
+    const inChat = !!document.querySelector('.view[data-view="chat"] #tplSide');
+    const side = document.getElementById('tplSide');
+    const before = side.hidden;
+    document.getElementById('tplSideBtn').click();
+    const afterToggle = side.hidden;
+    document.getElementById('tplSideBtn').click();
+    return { inChat, before, afterToggle, back: side.hidden, cards: document.querySelectorAll('#tplGrid .tplcard, #tplGrid [data-tpl]').length };
+  })()`);
+  ck("模板面板在创作台内，且能开合（不是独立页）",
+    tplPanel.inChat && tplPanel.afterToggle !== tplPanel.before && tplPanel.back === tplPanel.before,
+    JSON.stringify(tplPanel));
+
+  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='assets').click()");
+  await wait(250);
+  const tabSwitch = await cdp.eval(`(()=>{
+    const click=(t)=>document.querySelector('#assetsTabs [data-atab='+t+']').click();
+    click('records');
+    const r = { recOn: !document.querySelector('[data-apane=records]').hidden, imgOff: document.querySelector('[data-apane=images]').hidden };
+    click('images');
+    r.imgOn = !document.querySelector('[data-apane=images]').hidden;
+    r.recOff = document.querySelector('[data-apane=records]').hidden;
+    return r;
+  })()`);
+  ck("产出页两个 tab 互斥切换（图片 / 记录各看各的）",
+    tabSwitch.recOn && tabSwitch.imgOff && tabSwitch.imgOn && tabSwitch.recOff, JSON.stringify(tabSwitch));
+
+  await cdp.eval("location.hash='templates'");
+  await wait(400);
+  const legacyTpl = await cdp.eval(`({ view: document.querySelector('.view.on')?.dataset.view, open: !document.getElementById('tplSide').hidden })`);
+  await cdp.eval("location.hash='vault'");
+  await wait(400);
+  const legacyVault = await cdp.eval(`({ view: document.querySelector('.view.on')?.dataset.view, rec: !document.querySelector('[data-apane=records]').hidden })`);
+  ck("旧深链仍可用：#templates→创作台+#vault→产出记录",
+    legacyTpl.view === "chat" && legacyTpl.open === true && legacyVault.view === "assets" && legacyVault.rec === true,
+    JSON.stringify({ legacyTpl, legacyVault }));
+
+  await cdp.eval("location.hash='capture'");
+  await wait(400);
+  const legacyCap = await cdp.eval(`({
+    view: document.querySelector('.view.on')?.dataset.view,
+    mode: document.querySelector('.pane-wide[data-workmode]')?.dataset.workmode,
+    srcOpen: document.getElementById('srcDrawer').open
+  })`);
+  ck("旧深链 #capture → Listing 素材模式且抽屉展开",
+    legacyCap.view === "listing" && legacyCap.mode === "src" && legacyCap.srcOpen === true,
+    JSON.stringify(legacyCap));
 
   /* ── 2b. 本周词库：冷态也必须说清"为什么没有" ────────────────
    * 本节把 LISTING_KEYWORDS 指到空目录（见起服务处），所以这里**必然**是冷分支。
@@ -31645,20 +37670,20 @@ try {
 
   /* ── 3. 本轮新增功能真的渲染出东西 ────────────────────────── */
   console.log("\n3. 本轮新增功能的界面");
-  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='library').click()");
+  await cdp.eval("(()=>{const c=(v)=>[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view===v).click();c('assets');document.querySelector('#assetsTabs [data-atab=images]').click();})()");
   await wait(1200);
   const libMeta = await cdp.eval("document.getElementById('libMeta').innerText");
   ck("图片库读到了服务端清单（空库也要有明确的「共 0 张」）", /共\s*\d+\s*张/.test(String(libMeta)), JSON.stringify(libMeta));
   ck("图片库空态有指引文案", /还没有图片/.test(String(await cdp.eval("document.getElementById('libGrid').innerText"))));
 
-  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='vault').click()");
+  await cdp.eval("(()=>{const c=(v)=>[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view===v).click();c('assets');document.querySelector('#assetsTabs [data-atab=records]').click();})()");
   await wait(600);
   const vault = await cdp.eval("document.getElementById('vaultStat').innerText");
   ck("本地产物页给出了 IndexedDB 状态（可用/不可用都要讲清）", /本地共|IndexedDB/.test(String(vault)), JSON.stringify(vault).slice(0, 120));
 
   /* ── 3b. 模板自动匹配：默认机制，得在界面上真的看得见、真的会跑 ── */
   console.log("\n3b. 模板自动匹配（默认机制）");
-  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='templates').click()");
+  await cdp.eval("(()=>{const c=(v)=>[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view===v).click();c('chat');const s=document.getElementById('tplSide');if(s&&s.hidden)document.getElementById('tplSideBtn').click();})()");
   await wait(500);
   ck("自动匹配预览有初始引导文案", /输入一句话/.test(String(await cdp.eval("document.getElementById('autoMatchOut').innerText"))));
 
@@ -31696,8 +37721,41 @@ try {
   await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='listing').click()");
   await wait(500);
 
-  // 规则表在页面底部的抽屉里（默认收起）—— 先用用户的方式打开它。
+  // 三工作模式互斥显示：这是视图内子状态，不能靠"藏起来但还能点到"糊弄。
+  const modes = await cdp.eval(`(() => {
+    const pane = document.querySelector('.pane-wide[data-workmode]');
+    const bar = document.getElementById('listingModes');
+    const click = (m) => [...bar.querySelectorAll('button')].find(b => b.dataset.mode === m).click();
+    // 用 getClientRects() 判"真的渲染出来"：祖先 display:none 时子元素的 computed display 仍是 block，
+    // 只看 computed style 会把隐藏抽屉误判为可见。
+    const vis = (id) => { const e = document.getElementById(id); return !!e && e.getClientRects().length > 0; };
+    const snap = () => ({
+      mode: pane.dataset.workmode, on: bar.querySelector('button.on')?.dataset.mode,
+      src: vis('srcDrawer'), edit: vis('cardEdit'), score: vis('scoreCard'),
+      cp: vis('drawerCp'), rules: vis('drawerRef'),
+    });
+    const out = [snap()];
+    click('edit'); out.push(snap());
+    click('tools'); out.push(snap());
+    click('src'); out.push(snap());
+    return out;
+  })()`);
+  ck("Listing 默认素材模式：素材与竞品词可见，编辑卡与体检卡隐藏",
+    modes[0].mode === "src" && modes[0].on === "src" && modes[0].src && modes[0].cp && !modes[0].edit && !modes[0].score,
+    JSON.stringify(modes[0]));
+  ck("切文案模式：编辑区出现，素材抽屉、竞品词抽屉退场（体检卡等跑完质检再出现）",
+    modes[1].mode === "edit" && modes[1].on === "edit" && modes[1].edit && !modes[1].src && !modes[1].cp && !modes[1].rules,
+    JSON.stringify(modes[1]));
+  ck("切进阶模式：规则抽屉可见，素材与编辑整区退场",
+    modes[2].mode === "tools" && modes[2].on === "tools" && modes[2].rules && !modes[2].src && !modes[2].edit && !modes[2].cp,
+    JSON.stringify(modes[2]));
+  ck("切回素材模式可复原，tab 高亮与显示区同步",
+    modes[3].mode === "src" && modes[3].on === "src" && modes[3].src && modes[3].cp && !modes[3].edit,
+    JSON.stringify(modes[3]));
+
+  // 规则表在「进阶与规则」模式的抽屉里（默认收起）—— 先切模式，再用用户的方式展开。
   // 这里也顺带锁住一件事：抽屉必须真的能展开，否则下面拿到的是空字符串。
+  await cdp.eval(`[...document.querySelectorAll('#listingModes button')].find(b=>b.dataset.mode==='tools').click()`);
   const refOpen = await cdp.eval(`(()=>{const d=document.getElementById('drawerRef'); if(!d) return false; d.open=true; return true})()`);
   ck("规则表抽屉能展开（默认收起，但不是不可达）", refOpen === true);
 
@@ -31708,9 +37766,19 @@ try {
   ck("限值表点明了「标题超限 → Item Highlights 提交不上去」这条因果",
     /提交不上去/.test(limText), limText.replace(/\s+/g, " ").slice(0, 300));
 
+  // 文案在这一节的真实路径是「切到文案编辑 → 填字段 → 跑质检」，不能在隐藏区里假跑。
+  await cdp.eval(`[...document.querySelectorAll('#listingModes button')].find(b=>b.dataset.mode==='edit').click()`);
   ck("Item Highlights 输入框存在", await cdp.eval("!!document.getElementById('lHighlights')"));
-  ck("初始计数显示 0 / 75", /0\s*\/\s*75/.test(String(await cdp.eval("document.getElementById('lTitleCount').innerText"))),
-    String(await cdp.eval("document.getElementById('lTitleCount').innerText")));
+  // 🔴 先清空标题与 Highlights 再断言基线。这两格在上一节（CSV 导出）被填过值，
+  //    直接断言"0 / 75"等于在断言"上一节没动过它" —— 执行顺序一变就红，且红得毫无信息量。
+  const zero = await cdp.eval(`(() => {
+    const set = (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); };
+    set("lTitle", ""); set("lHighlights", "");
+    return { t: document.getElementById("lTitleCount").innerText,
+             b: document.getElementById("lBudgetCount").innerText };
+  })()`);
+  ck("清空标题 → 计数归零（0 / 75）", /0\s*\/\s*75/.test(String(zero.t)), String(zero.t));
+  ck("清空后两段合计也归零（不残留上一节的值）", /合计\s*0/.test(String(zero.b)), String(zero.b));
 
   // 真敲 80 个字符进去，看三件事同时发生：计数变红、总额度联动、亮点格报警
   const over = await cdp.eval(`(() => {
@@ -31748,6 +37816,8 @@ try {
     document.getElementById("btnLint").click();
     return document.getElementById("lintOut").innerText;
   })()`);
+  ck("跑完质检后体检卡在文案模式里真的可见",
+    await cdp.eval(`(()=>{const e=document.getElementById('scoreCard');return !!e&&!e.hidden&&e.getClientRects().length>0})()`));
   ck("点「跑质检」→ P1（标题超限）当场命中", /P1\b/.test(String(lint)) && /上限 75/.test(String(lint)), String(lint).replace(/\s+/g, " ").slice(0, 200));
   ck("点「跑质检」→ P13（亮点超限）当场命中", /P13\b/.test(String(lint)) && /上限 125/.test(String(lint)), String(lint).replace(/\s+/g, " ").slice(0, 200));
   ck("质检面板把新 scope 的中文名渲染出来了",
@@ -31832,7 +37902,7 @@ try {
   await wait(300);
 
   const navCount = await cdp.eval("document.querySelectorAll('#nav button').length");
-  ck("第 ⑦ 卡加在视图内、没有为它新增导航视图（现为 8 个：7 个原有 + 本周词库）", navCount === 8, `实际 ${navCount} 个`);
+  ck("第 ⑦ 卡加在视图内、没有为它新增导航视图（现为 5 个一级入口）", navCount === 5, `实际 ${navCount} 个`);
 
   // 站点/类目/类型三个下拉都是**本地**填的（走 /api/competitor/categories），不依赖外网
   // ⑦ 现在收在页脚抽屉里：先展开（用户点一下就是这么做的），否则 innerText 全是空串。
@@ -31935,15 +38005,15 @@ try {
   const got = /抓到 (\d+) 条/.exec(String(cpFetch.status));
   if (got) {
     const n = Number(got[1]);
-    ck("抓取成功：状态说的条数与表格实际行数一致（文案不许比数据多）",
+    ckNet("抓取成功：状态说的条数与表格实际行数一致（文案不许比数据多）",
       n === cpFetch.rows && n > 0, `状态=${n} 表格=${cpFetch.rows}`);
-    ck("抓取成功：表头带榜单名次/评论数/价格（是真实抓下来的字段，不是占位）",
+    ckNet("抓取成功：表头带榜单名次/评论数/价格（是真实抓下来的字段，不是占位）",
       await cdp.eval(`(()=>{const t=document.getElementById("cpItems").innerText;return /评论数/.test(t)&&/价格/.test(t)&&/星级/.test(t)})()`));
-    ck("抓取成功：状态标明这一屏是实时还是缓存（不许含糊）",
+    ckNet("抓取成功：状态标明这一屏是实时还是缓存（不许含糊）",
       /实时|缓存/.test(String(cpFetch.status)), String(cpFetch.status).slice(0, 120));
     // 🔴 本机 IP 在中国，不显式带 i18n cookie 时亚马逊会返回 CNY 价 —— 这条锁死那个修复
     const prices = await cdp.eval(`[...document.querySelectorAll("#cpItems tbody tr")].map(r=>r.children[4].innerText)`);
-    ck("价格是美元（不带 i18n cookie 会整列变成 CNY，那是本机 IP 导致的假数据）",
+    ckNet("价格是美元（不带 i18n cookie 会整列变成 CNY，那是本机 IP 导致的假数据）",
       // 不能要求每一行都以 $ 开头：无价商品 / 广告位在结果页里就是「—」，属正常显示。
       // 真正的判据是：① 至少出现一个美元价；② 整列不出现 ¥ / ￥ / CNY。
       prices.length > 0
@@ -31960,21 +38030,21 @@ try {
                shown: document.getElementById("cpKwWrap").style.display !== "none",
                covs: [...document.querySelectorAll("#cpKwOut tbody tr")].slice(0, 40).map((r) => r.children[3].innerText) };
     })()`);
-    ck("点「算关键词权重」→ 表渲染出来且列名齐全",
+    ckNet("点「算关键词权重」→ 表渲染出来且列名齐全",
       /权重/.test(kw.t) && /用法建议/.test(kw.t) && /平均位置/.test(kw.t) && kw.rows > 0 && kw.shown,
       JSON.stringify({ rows: kw.rows, shown: kw.shown }).slice(0, 120));
-    ck("权重表只保留出现 ≥2 条的词（出现 1 次是噪声，进了表就是没按规则过滤）",
+    ckNet("权重表只保留出现 ≥2 条的词（出现 1 次是噪声，进了表就是没按规则过滤）",
       kw.covs.length > 0 && kw.covs.every((c) => Number(String(c).split("/")[0]) >= 2),
       JSON.stringify(kw.covs.slice(0, 8)));
-    ck("权重分落在 1–10 且保留一位小数（界面上不许出现 0 分或 11 分）",
+    ckNet("权重分落在 1–10 且保留一位小数（界面上不许出现 0 分或 11 分）",
       await cdp.eval(`[...document.querySelectorAll("#cpKwOut tbody tr")].every(r=>{const w=parseFloat(r.children[5].innerText);return w>=1&&w<=10})`),
       await cdp.eval(`[...document.querySelectorAll("#cpKwOut tbody tr")].slice(0,8).map(r=>r.children[5].innerText).join(",")`));
     // 状态里报的条数必须与"真实算出来的条数"一致 —— 表格为了可读截断到 40 行，
     // 所以对不上 40 的时候要看是不是"被截断了"，不是"数错了"。
     const kwStat = /关键词 (\d+) 条 · 空白机会 (\d+) 条/.exec(String(await cdp.eval("document.getElementById('cpStatus').innerText")));
-    ck("「算关键词权重」后状态如实报出关键词条数与空白机会条数",
+    ckNet("「算关键词权重」后状态如实报出关键词条数与空白机会条数",
       Boolean(kwStat), String(await cdp.eval("document.getElementById('cpStatus').innerText")).slice(0, 140));
-    ck("状态条数与表格行数吻合（>40 视为表格截断，不算不一致）",
+    ckNet("状态条数与表格行数吻合（>40 视为表格截断，不算不一致）",
       kwStat && (Number(kwStat[1]) === kw.rows || (Number(kwStat[1]) > 40 && kw.rows === 40)),
       `状态=${kwStat && kwStat[1]} 表格=${kw.rows}`);
 
@@ -31988,32 +38058,32 @@ try {
       const head = document.getElementById("cpPromptOut").innerText.split("\\n")[0];
       return { hasPre: !!pre, head, body: pre ? pre.innerText : "" };
     })()`);
-    ck("有真实竞品数据后点「生成提示词」→ 真的产出提示词（不再报错）", gen.hasPre, String(gen.head).slice(0, 160));
-    ck("回执里摊开了条数/权重词数/标题上限这几个数",
+    ckNet("有真实竞品数据后点「生成提示词」→ 真的产出提示词（不再报错）", gen.hasPre, String(gen.head).slice(0, 160));
+    ckNet("回执里摊开了条数/权重词数/标题上限这几个数",
       /竞品 \d+ 条/.test(String(gen.head)) && /权重词 \d+ 个/.test(String(gen.head)) && /标题上限 75/.test(String(gen.head)),
       String(gen.head).slice(0, 200));
-    ck("提示词带着工具算好的权重表，并明确要求模型「直接采用、不要自己重算」",
+    ckNet("提示词带着工具算好的权重表，并明确要求模型「直接采用、不要自己重算」",
       /直接采用这个结论，不要自己重算/.test(gen.body), gen.body.slice(0, 200));
-    ck("提示词里的标题上限跟当前口径一致（非 media = 75 / 亮点 125 / 合计 200）",
+    ckNet("提示词里的标题上限跟当前口径一致（非 media = 75 / 亮点 125 / 合计 200）",
       /严格 ≤75 字符/.test(gen.body) && /严格 ≤125 字符/.test(gen.body) && /合计不超过 200 字符/.test(gen.body),
       gen.body.replace(/\s+/g, " ").slice(0, 200));
     const topN = /Top (\d+) 的标题/.exec(gen.body);
-    ck("提示词里嵌的竞品样本条数与抓到的条数一致（不是空样本区）",
+    ckNet("提示词里嵌的竞品样本条数与抓到的条数一致（不是空样本区）",
       topN && Number(topN[1]) === n, `提示词=${topN && topN[1]} 抓到=${n}`);
 
     // 送进上方语料框 → 与既有「多竞品共识」链打通
     await cdp.eval("document.getElementById('btnCpToCorpus').click()");
     await wait(300);
     const corpus = String(await cdp.eval("document.getElementById('lCorpus').value"));
-    ck("点「把标题送进竞品语料」→ 真写进上方语料框（--- 分隔，条数对得上）",
+    ckNet("点「把标题送进竞品语料」→ 真写进上方语料框（--- 分隔，条数对得上）",
       corpus.split("---").length === n, `语料 ${corpus.split("---").length} 段 vs 抓到 ${n} 条`);
-    ck("送完语料后照实回报（用户知道下一步该点哪儿）",
+    ckNet("送完语料后照实回报（用户知道下一步该点哪儿）",
       /竞品语料/.test(String(await cdp.eval("document.getElementById('cpStatus').innerText"))),
       String(await cdp.eval("document.getElementById('cpStatus').innerText")).slice(0, 140));
   } else {
-    ck("抓取失败时界面**如实报错**，不是静默无响应",
+    ckNet("抓取失败时界面**如实报错**，不是静默无响应",
       /抓取失败/.test(String(cpFetch.status)), String(cpFetch.status).slice(0, 200));
-    ck("抓取失败时表格里没有伪造数据（只留「还没抓取」提示，不摆假行）",
+    ckNet("抓取失败时表格里没有伪造数据（只留「还没抓取」提示，不摆假行）",
       cpFetch.rows === 0 && cpFetch.emptyNote, JSON.stringify(cpFetch).slice(0, 200));
     console.log("  ℹ️ 本次抓取未成功（外网或亚马逊侧原因）—— 已按「如实报错」验收，未计为失败。");
   }
@@ -32021,7 +38091,7 @@ try {
 
   // 采集页：喂一个搜索结果页载荷，验证"整页 → 多竞品对比"这条闭环真的通
   console.log("\n4. 采集 → 多竞品对比闭环（真点按钮）");
-  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='capture').click()");
+  await cdp.eval("(()=>{const c=(v)=>[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view===v).click();c('listing');const d=document.getElementById('srcDrawer');if(d)d.open=true;})()");
   await wait(300);
   await cdp.eval(`(()=>{
     const payload = { kind:"search", url:"https://www.amazon.de/s?k=kissen", site:"amazon.de", keyword:"kissen",
@@ -32194,7 +38264,7 @@ try {
   })()`);
   ck("点按钮能弹出下拉", popPos.open === true);
   ck("🔴 弹层挂在 body 上（不被任何祖先 overflow 裁切）", popPos.onBody === true);
-  ck("🔴 弹层紧贴触发按钮（横向 ≤2px、纵向 ≤8px，不飞走）",
+    ck("🔴 弹层紧贴触发按钮（横向 ≤2px、纵向 ≤8px，不飞走）",
     Math.abs(popPos.dx) <= 2 && (Math.abs(popPos.gapBelow) <= 8 || Math.abs(popPos.gapAbove) <= 8),
     `dx=${popPos.dx} 下=${popPos.gapBelow} 上=${popPos.gapAbove}`);
   ck("🔴 弹层完全落在视口内", popPos.inView === true);
@@ -32227,6 +38297,58 @@ try {
                    s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   ck("这一步没有未捕获异常", exceptions().length === 0, exceptions().join(" | "));
 
+  /* ── 4c. Agent 轨迹面板（挂在设置页，不新增视图）──────────────
+   * 这块测的不是"Agent 聪不聪明"（那是 agent-selftest / 评测的事），
+   * 而是"界面能不能把一次运行如实画出来"：有没有步骤行、失败会不会显示成成功、
+   * 跑完之后按钮会不会解锁（不解锁 = 用户只能刷新页面）。
+   */
+  console.log("\n4c. Agent 轨迹面板（设置页内，不新增视图）");
+  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='settings').click()");
+  await wait(300);
+  const agUi = await cdp.eval(`({ card: !!document.getElementById('agentCard'),
+                                   run: !!document.getElementById('btnAgentRun'),
+                                   stop: !!document.getElementById('btnAgentStop'),
+                                   goal: !!document.getElementById('agentGoal'),
+                                   steps: !!document.getElementById('agentSteps'),
+                                   nav: document.querySelectorAll('#nav button').length })`);
+  ck("设置页有 Agent 卡（不是新视图）", agUi.card && agUi.nav === 5, JSON.stringify(agUi));
+  ck("运行 / 停止 / 输入框 / 轨迹容器都在", agUi.run && agUi.stop && agUi.goal && agUi.steps, JSON.stringify(agUi));
+
+  const agRun = await cdp.eval(`(async () => {
+    const g = document.getElementById('agentGoal');
+    g.value = '帮我质检这条 listing';
+    document.getElementById('btnAgentRun').click();
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      const st = document.getElementById('agentStatus').innerText;
+      if (/完成|未通过|失败/.test(st)) break;
+    }
+    // 「最近运行」是 finally 里异步拉的，给它一点时间；没等到就是真没画出来。
+    for (let i = 0; i < 20; i++) {
+      if (document.querySelectorAll('#agentHistory .agenthist-row').length > 0) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return {
+      status: document.getElementById('agentStatus').innerText,
+      rows: document.querySelectorAll('#agentSteps .agentstep').length,
+      okRows: document.querySelectorAll('#agentSteps .agentstep.ok').length,
+      hist: document.querySelectorAll('#agentHistory .agenthist-row').length,
+      histText: document.getElementById('agentHistory').innerText.slice(0, 200),
+      runDisabled: document.getElementById('btnAgentRun').disabled,
+      stopDisabled: document.getElementById('btnAgentStop').disabled,
+      text: document.getElementById('agentSteps').innerText.slice(0, 300),
+    };
+  })()`);
+  ck("点「运行」真的跑起来并画出了步骤行", agRun.rows >= 2, JSON.stringify(agRun).slice(0, 220));
+  ck("成功的步骤标成 ok（不是全灰）", agRun.okRows >= 1, String(agRun.okRows));
+  ck("结论行说清成败", /完成|未通过/.test(String(agRun.status)), String(agRun.status));
+  ck("跑完按钮解锁（用户能再跑一次）", agRun.runDisabled === false && agRun.stopDisabled === true, JSON.stringify({ r: agRun.runDisabled, s: agRun.stopDisabled }));
+  ck("轨迹里能看到工具名（不是只有'完成'两个字）", /lint_listing|precheck_upload/.test(String(agRun.text)), String(agRun.text).slice(0, 160));
+  // 「最近运行」不是装饰：跑完必须真出现一条记录，且状态是这一轮的结果。
+  ck("跑完「最近运行」出现记录（不是空壳）", agRun.hist >= 1, JSON.stringify(agRun).slice(0, 220));
+  ck("最近运行写的是状态（通过 / 未通过），不是空白", /通过/.test(String(agRun.histText)), String(agRun.histText).slice(0, 160));
+  ck("这一段没有未捕获异常", exceptions().length === 0, exceptions().join(" | "));
+
   /* ── 5. 浏览器侧自检页（IndexedDB 真往返只有这里能测）────── */
   console.log("\n5. 浏览器侧自检页（本地产物 + 解析 + 书签脚本）");
   await goto(`http://127.0.0.1:${PORT}/assets/selftest-browser.html`);
@@ -32245,6 +38367,111 @@ try {
 
   const summary = /共 (\d+) 条：通过 (\d+)，失败 (\d+)/.exec(smoke);
   if (summary) ck("浏览器侧自检失败 0 条", Number(summary[3]) === 0, summary[0]);
+
+  /* ── 5b. 参考图链路的前端契约（C6 成本三态 / C7 降级气泡，DOM 级）──
+   * 🔴 为什么非要真起浏览器：成本三态与降级气泡是**渲染层**的事实。
+   *    grep 源码只能证明"代码里写了那行"，证明不了"页面上真的长这样"。
+   *    所以这里把 usage / degraded 事件真送进 dispatch，再去 DOM 里读结果。
+   *    （app.js 里为此挂了 window.__wbDispatch —— 一个纯函数引用，无副作用。）
+   */
+  console.log("\n5b. 参考图链路的前端契约（C6 成本三态 / C7 降级气泡，DOM 级）");
+  await goto(`http://127.0.0.1:${PORT}/`);
+  for (let i = 0; i < 40; i++) { if (await cdp.eval("!!window.__wbDispatch")) break; await wait(250); }
+  ck("5b app.js 暴露了 dispatch 自检钩子（window.__wbDispatch）",
+    (await cdp.eval("!!window.__wbDispatch")) === true);
+
+  const costDom = await cdp.eval(`(()=>{
+    const D = window.__wbDispatch;
+    if (!D) return { missing: true };
+    const lastRow = () => { const rs = document.querySelectorAll('#chatInner .row.a'); return rs[rs.length-1]; };
+    D({ type: "ai_response", content: "### 自检用助手消息" });
+    D({ type: "usage", cost: 0.1234, duration_ms: 1500 });
+    const num = lastRow() ? lastRow().textContent : "";
+    D({ type: "usage", cost: null, duration_ms: 1500, note: "识图由服务端代理" });
+    const nul = lastRow() ? lastRow().textContent : "";
+    D({ type: "usage", duration_ms: 1500 });
+    const und = lastRow() ? lastRow().textContent : "";
+    return { num, nul, und };
+  })()`);
+  ck("5b 成本是数字时页面显示 $0.1234（照实显示，不四舍五入成 0）",
+    /cost=\$0\.1234/.test(String(costDom.num)), JSON.stringify(costDom).slice(0, 220));
+  ck("5b 成本是 null 时页面显示「成本未返回」，不是 $0.0000",
+    /成本未返回/.test(String(costDom.nul)) && !/cost=\$0\.0000/.test(String(costDom.nul)),
+    JSON.stringify(costDom).slice(0, 220));
+  ck("5b 压根没有 usage 信息时整行不显示（不是显示一行空的）",
+    !/cost=/.test(String(costDom.und)), JSON.stringify(costDom).slice(0, 220));
+
+  const degDom = await cdp.eval(`(()=>{
+    const D = window.__wbDispatch;
+    if (!D) return { missing: true };
+    D({ type: "degraded", content: "Prompt 已产出，但没出图", reason: "未配置图片 API Key" });
+    D({ type: "error_message", content: "自检用错误条" });
+    const deg = document.querySelector('#chatInner .bubble-degraded');
+    const err = document.querySelector('#chatInner .bubble-err');
+    const rgb = (el) => { const m = /rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/.exec(getComputedStyle(el).backgroundColor); return m ? [+m[1], +m[2], +m[3]] : null; };
+    const dr = deg ? rgb(deg) : null;
+    const er = err ? rgb(err) : null;
+    return {
+      has: !!deg,
+      text: deg ? deg.textContent : "",
+      degClass: deg ? deg.className : "",
+      errClass: err ? err.className : "",
+      diff: dr ? Math.max(dr[0], dr[1], dr[2]) - Math.min(dr[0], dr[1], dr[2]) : null,
+      sameAsErr: dr && er ? dr.join() === er.join() : null,
+    };
+  })()`);
+  ck("5b degraded 事件渲染出了一个独立气泡（不是错误条）",
+    degDom.has === true, JSON.stringify(degDom).slice(0, 220));
+  ck("5b 降级气泡同时显示正文与原因",
+    /Prompt 已产出，但没出图/.test(String(degDom.text)) && /未配置图片 API Key/.test(String(degDom.text)),
+    String(degDom.text).slice(0, 160));
+  ck("5b 降级气泡是中性色（RGB 三个通道几乎相等 = 不是红色）",
+    typeof degDom.diff === "number" && degDom.diff <= 6, `通道差 ${degDom.diff}`);
+  ck("5b 降级气泡与错误条配色不同（红色会让用户以为整轮失败）",
+    degDom.sameAsErr === false, `降级 ${JSON.stringify(degDom.diff)} / 与错误条同色=${degDom.sameAsErr}`);
+  // 🔴 A-2（服务端侧改动配套）：光比颜色不够 —— 还得证明它**用的不是错误条的 class**。
+  //    没有对照组的话，"降级气泡是灰色的"这句话也可能是"错误条本来就是灰色的"。
+  ck("5b 降级气泡的 class 里没有 bubble-err（它不是错误条换了个颜色）",
+    /bubble-degraded/.test(String(degDom.degClass)) && !/bubble-err/.test(String(degDom.degClass)),
+    `class=${degDom.degClass}`);
+  ck("5b 对照组：error_message 渲染出的确实是错误条 class（否则上面的对比没有意义）",
+    /bubble-err/.test(String(degDom.errClass)), `class=${degDom.errClass}`);
+  ck("5b 降级气泡与错误条的 class 不同（前端走的是两条渲染分支）",
+    String(degDom.degClass) !== String(degDom.errClass), `${degDom.degClass} vs ${degDom.errClass}`);
+
+  const unknownEv = await cdp.eval(`(()=>{
+    const D = window.__wbDispatch;
+    if (!D) return { missing: true };
+    try { D({ type: "__never_seen_event__", content: "x" }); } catch (e) { return { threw: String(e) }; }
+    return { threw: null };
+  })()`);
+  ck("5b 未知事件类型不抛异常（老前端遇到新服务端不会崩）",
+    unknownEv.threw === null, String(unknownEv.threw));
+  ck("5b 这一段没有未捕获异常", exceptions().length === 0, exceptions().join(" | "));
+
+  /* ── 5c. 模板详情的「支持参考图」列（M1 的界面兑现）──────────────
+   * 🔴 templates.js 里 25 个模板的 supports_image_reference 恒为 true，
+   *    所以这一列以前一直在说假话。现在读 IMG2IMG_FIT ——
+   *    选「信息图」必须显示"否"并给出理由。
+   */
+  console.log("\n5c. 模板详情的「支持参考图」列（读适用性表，不再说假话）");
+  await cdp.eval("[...document.querySelectorAll('#nav button')].find(b=>b.dataset.view==='chat').click()");
+  await wait(250);
+  await cdp.eval("(()=>{const s=document.getElementById('tplSide');if(s&&s.hidden)document.getElementById('tplSideBtn').click();})()");
+  await wait(400);
+  const tplDom = await cdp.eval(`(()=>{
+    const btns = [...document.querySelectorAll('#tplGrid .tpl')];
+    const target = btns.find(b => /infographic/.test(b.textContent));
+    if (!target) return { missing: true, count: btns.length };
+    target.click();
+    const rows = [...document.querySelectorAll('#tplDetail table tr')];
+    const row = rows.find(r => /支持参考图/.test(r.textContent));
+    const cell = row && row.querySelector('td') ? row.querySelector('td').textContent : "";
+    return { count: btns.length, cell };
+  })()`);
+  ck("5c 模板库 25 个模板都渲染出来了", tplDom.count === 25, `实际 ${tplDom.count} 个`);
+  ck("5c 信息图的「支持参考图」显示为否并给出理由（不再是恒为真）",
+    /^否/.test(String(tplDom.cell)) && /信息图/.test(String(tplDom.cell)), JSON.stringify(tplDom).slice(0, 220));
 } catch (e) {
   fail++;
   console.log(`  ✗ 自检中断：${e.message}`);
@@ -32253,7 +38480,7 @@ try {
   br.kill();
   srv.kill();
   await wait(400);
-  try { fs.rmSync(PROFILE, { recursive: true, force: true }); } catch { /* ignore */ }
+  try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch { /* ignore */ }
   try { fs.rmSync(TMP_DATA, { recursive: true, force: true }); } catch { /* ignore */ }
 }
 
@@ -32288,11 +38515,11 @@ const hasOpenAttr = (tag) => /\sopen(?=[\s/>])/.test(tag);
 /* 6.1 视图数恰好 8；词库是独立的第 8 个一等页面；不许出现第 9 个视图 */
 const sectionViews = [...HTML_SRC.matchAll(/<section[^>]*class="view[^"]*"[^>]*data-view="([^"]+)"/g)].map((m) => m[1]);
 const viewNames = [...new Set([...HTML_SRC.matchAll(/data-view="([^"]+)"/g)].map((m) => m[1]))];
-ck("6.1 <section> 视图恰好 8 个（不许出现第 9 个视图）", sectionViews.length === 8,
+ck("6.1 <section> 视图恰好 5 个（合并后的目标结构）", sectionViews.length === 5,
   `实际 ${sectionViews.length} 个：${sectionViews.join(",")}`);
-ck("6.1 全页 data-view 唯一名字也是 8 个（nav 与 section 不各带一套）", viewNames.length === 8,
+ck("6.1 全页 data-view 唯一名字也是 5 个（nav 与 section 不各带一套）", viewNames.length === 5,
   `实际 ${viewNames.length} 个：${viewNames.join(",")}`);
-ck("6.1 8 个视图里含「本周词库」words（新增的第 8 个一等页面）",
+ck("6.1 5 个视图里含「词库」words（独立数据资产）",
   viewNames.includes("words") && sectionViews.includes("words"));
 ck("6.1 words 在导航里是独立入口（不是寄生在 listing 抽屉里）",
   /<button[^>]*data-view="words"/.test(HTML_SRC));
@@ -32425,6 +38652,10 @@ ck("6.11 来源数据只在新增兄弟字段 gapsDetail（并同时给 coverage
 
 console.log("\n" + "─".repeat(60));
 console.log(`共 ${pass + fail} 条断言：通过 ${pass}，失败 ${fail}`);
+if (netPass + netFail > 0) {
+  console.log(`另有联网附加断言 ${netPass + netFail} 条（通过 ${netPass}，未过 ${netFail}）—— 不进总数、不影响退出码：` +
+    `它们验的是"外面那个网站今天给不给数据"，不是"我们的代码对不对"。`);
+}
 fail += checkAssertCount("browser-selftest", pass + fail);
 console.log(fail ? "有失败项 ✗" : "全部通过 ✓");
 exitCode = fail ? 1 : 0;
@@ -32435,7 +38666,7 @@ process.exit(exitCode);
 
 > 每周词库采集器：词根覆盖层 → 搜索建议（194 条基线）→ 类目榜单 → ASIN；合并上一份保 firstSeen，同日重跑写 `-2` 不覆盖，落一份 <40KB 的历史投影。一句话都不通时**拒绝写盘**（exit 2）；非 US 站点未实测则默认拒绝（exit 4，须显式 `--allow-unverified`）
 >
-> 674 行｜35.8 KB｜sha256:4953018b32
+> 694 行｜37.2 KB｜sha256:5102d3e22b
 
 ````javascript
 #!/usr/bin/env node
@@ -32804,6 +39035,9 @@ async function main() {
 /** 单站采集 + 合并 + 写盘。失败（空快照）沿用原来的 finish(2) 退出码，默认路径话术不变。 */
 async function collectSite(siteArg, { FX, outDir, now, started, multi, resolved, rootToGroup, overlayNotes }) {
   const site = normalizeSite(siteArg);
+  // 🔴 本站的采集起点。history 摘要里的 elapsedMs 用它算 —— history 文件是**按站**写的，
+  //    所以耗时也必须按站算；用整轮 started 会把上一站的耗时算进这一站。
+  const siteStarted = Date.now();
   // 站点文件名：单站（默认）保持 latest.json；多站点才带站点后缀。
   const latestFile = join(outDir, multi ? `latest-${site}.json` : "latest.json");
   const histDir = multi ? join(outDir, "history", site) : join(outDir, "history");
@@ -33062,7 +39296,24 @@ async function collectSite(siteArg, { FX, outDir, now, started, multi, resolved,
   //    「单份 < 40KB」的防膨胀上限 —— 104 份会从 3.6MB 变成 6.5MB。
   //    这份文件只给机器读（趋势/对比/ASIN 监控），没有可读性需求；
   //    可读的那份是 latest.json，两者不要混为一谈。
-  writeAtomic(histFile, `${JSON.stringify(digestOf(snap))}\n`);
+  //
+  // 🔴 C8：摘要再合并三个**顶层标量**（预算初值 / 已用 / 本轮耗时）。
+  //    为什么要在写入处合并、而不是改 digestOf()：
+  //      digestOf() 的签名被 tools/keywords-selftest.mjs 依赖（它直接断言投影形状），
+  //      改它就是改契约；而这三个数是**采集过程**的账，不是**快照**的属性 ——
+  //      快照里没有"这次花了多少预算"这个概念。合并在写入处，两边都不受影响。
+  //    为什么预算要记"初值 + 已用"两个数：
+  //      `budget` 会被逐次 --，写进产物时它已经是 0 —— 只存它等于永远存 0（比没有更误导）。
+  //      差值（初值 - 剩余）才是真正发出去的请求数，任何人都能手算对账。
+  //    🔴 历史兼容：现存 3 个历史文件没有这三个字段 → 读侧一律 `?? null`，
+  //       **零迁移、零回填、不回写历史文件**（回写 = 为迁就新代码去改旧事实）。
+  const histDigest = {
+    ...digestOf(snap),
+    budgetPlanned,
+    budgetUsed: Math.max(0, budgetPlanned - budget),
+    elapsedMs: Math.max(0, Date.now() - siteStarted),
+  };
+  writeAtomic(histFile, `${JSON.stringify(histDigest)}\n`);
 
   // 只留最近 HISTORY_KEEP 份（两年）。**按 (日期, 序号) 排序**，不靠 mtime：
   // 纯字符串排序会把 `-10` 排在 `-2` 前面，保留窗口边界上会删错。
@@ -33116,9 +39367,9 @@ main().catch((e) => {
 
 #### `tools/keywords-selftest.mjs`
 
-> 136 条断言：种子表口径、ASIN 字段对齐、合并唯一性、陈旧四态边界、采集器实跑（dry-run 到临时目录）、失败不覆盖、状态文件与文件锁、词面契约、词根覆盖层冲突语义、站点文件路径、历史投影体积、两期词 / ASIN 对比
+> 144 条断言：种子表口径、ASIN 字段对齐、合并唯一性、陈旧四态边界、采集器实跑（dry-run 到临时目录）、失败不覆盖、状态文件与文件锁、词面契约、词根覆盖层冲突语义、站点文件路径、历史投影体积、两期词 / ASIN 对比
 >
-> 519 行｜35.5 KB｜sha256:418f683901
+> 564 行｜38.9 KB｜sha256:f5a412076d
 
 ````javascript
 #!/usr/bin/env node
@@ -33145,7 +39396,7 @@ import {
   buildSnapshot, emptySnapshot, isEmpty, staleness, digestOf, lookup, queryKeywords, termKey, CAPS, SCHEMA,
   MAX_KEYWORD_LIMIT, diffAsins, compareSnapshots,
 } from "../assets/keyword-vault.js";
-import { readLatest, latestPath, nextHistoryPath } from "../assets/keywords-store.js";
+import { readLatest, latestPath, nextHistoryPath, historyCostFields } from "../assets/keywords-store.js";
 import { resolveRoots, OVERLAY_SCHEMA } from "../assets/keyword-roots.js";
 import { ROOTS, ROOT_GROUPS, ROOT_TO_GROUP } from "../assets/keyword-seeds.js";
 import { suggestUrl, parseSuggestions, normalizeSite, MARKET, SITE_KEYS } from "../assets/amazon-suggest.js";
@@ -33359,6 +39610,51 @@ try {
   ck("sources 里两路都记了状态", snap.sources?.suggest?.status === "ok" && snap.sources?.bestsellers?.status === "ok",
     JSON.stringify(snap.sources));
   ck("历史摘要也写了", fs.existsSync(path.join(tmp, "history", `${snap.generatedAt.slice(0, 10)}.json`)));
+
+  /* ── C8：history 摘要里的采集成本字段（真读文件，不是 grep 源码）──
+   * 🔴 为什么值得单独断：这三个数（预算初值 / 已用 / 本轮耗时）是**采集侧**的账，
+   *    以前只出现在终端报告里 —— 关掉终端就没了，落盘的文件里查不到。
+   *    现在它们进了 history 摘要，任何人都能手算对账。
+   */
+  const histFile = path.join(tmp, "history", `${snap.generatedAt.slice(0, 10)}.json`);
+  const hist = JSON.parse(fs.readFileSync(histFile, "utf8"));
+  ck("🔴 C8：history 摘要带 budgetPlanned（预算**初值**，不是被递减后的 0）",
+    typeof hist.budgetPlanned === "number" && hist.budgetPlanned > 0, String(hist.budgetPlanned));
+  ck("🔴 C8：history 摘要带 budgetUsed（= 初值 − 剩余，不超过初值）",
+    typeof hist.budgetUsed === "number" && hist.budgetUsed >= 0 && hist.budgetUsed <= hist.budgetPlanned,
+    `used=${hist.budgetUsed} planned=${hist.budgetPlanned}`);
+  ck("🔴 C8：history 摘要带 elapsedMs（本轮采集耗时，毫秒）",
+    typeof hist.elapsedMs === "number" && hist.elapsedMs >= 0, String(hist.elapsedMs));
+  ck("🔴 C8：digestOf 的投影字段一个没少（合并是在写入处做的，不是改契约）",
+    Array.isArray(hist.topTerms) && hist.asinRanks && typeof hist.asinRanks === "object" && hist.schema === SCHEMA,
+    Object.keys(hist).join(","));
+  ck("🔴 C8：读侧归一化：新的历史文件三个数都能读出来",
+    historyCostFields(hist).budgetPlanned === hist.budgetPlanned
+    && historyCostFields(hist).budgetUsed === hist.budgetUsed
+    && historyCostFields(hist).elapsedMs === hist.elapsedMs,
+    JSON.stringify(historyCostFields(hist)));
+  ck("🔴 C8：读侧归一化：旧格式历史文件（没有这三个字段）→ 一律 null，不编数",
+    historyCostFields({ schema: SCHEMA }).budgetPlanned === null
+    && historyCostFields({ schema: SCHEMA }).budgetUsed === null
+    && historyCostFields({ schema: SCHEMA }).elapsedMs === null,
+    JSON.stringify(historyCostFields({ schema: SCHEMA })));
+
+  /* 🔴 零迁移：把**现存**的历史文件拷进临时目录再跑一次采集，
+   *    它们必须逐字节不变 —— 回写旧历史等于「为了迁就新代码去改旧事实」。 */
+  const histKeep = path.join(tmp, "keep");
+  fs.mkdirSync(path.join(histKeep, "history"), { recursive: true });
+  const REAL_HIST = path.join(HERE, "data", "keywords", "history");
+  const realFiles = fs.existsSync(REAL_HIST) ? fs.readdirSync(REAL_HIST).filter((f) => f.endsWith(".json")).sort() : [];
+  for (const f of realFiles) fs.copyFileSync(path.join(REAL_HIST, f), path.join(histKeep, "history", f));
+  const beforeKeep = realFiles.map((f) => [f, fs.readFileSync(path.join(histKeep, "history", f), "utf8")]);
+  run(["--dry-run", "--out", histKeep, "--fixture", FIXTURE]);
+  const unchangedKeep = beforeKeep.every(([f, txt]) => fs.readFileSync(path.join(histKeep, "history", f), "utf8") === txt);
+  ck("🔴 C8：零迁移 —— 现存历史文件逐字节不变（不回写旧事实、不零回填）",
+    realFiles.length === 0 || unchangedKeep,
+    `现存 ${realFiles.length} 份，逐字节不变=${unchangedKeep}`);
+  ck("🔴 C8：采集器确实在**新**文件里写了这三个数（没往旧文件里塞）",
+    beforeKeep.every(([f]) => !fs.readFileSync(path.join(histKeep, "history", f), "utf8").includes("budgetPlanned")),
+    "旧文件里不该出现新字段");
   ck("ASIN 带 priceKnown（把「没标价」与「没抓到价格」分开）",
     snap.asins.every((a) => typeof a.priceKnown === "boolean"), JSON.stringify(snap.asins[0] || {}).slice(0, 120));
 
@@ -35055,6 +41351,3062 @@ if (fail === 0) console.log("全部通过 ✓");
 process.exit(fail ? 1 : 0);
 ````
 
+#### `tools/agent-selftest.mjs`
+
+> 275 条断言：注册表白名单（含原型链）、参数校验、信封、证据、等价类、真实工具调用、Planner 的 DAG 校验、Executor 的重试 / 降级 / 未确认写操作拦截、runlog 续传、Critic 归因、三库记忆、主循环的有界重规划与反问暂停
+>
+> 871 行｜60.7 KB｜sha256:8efe18bef9
+
+````javascript
+#!/usr/bin/env node
+/**
+ * Agent 层自检：注册表 / 白名单 / 参数校验 / 信封 / 证据 / 等价类。
+ *
+ * 为什么单独一套：
+ *   这一套测的是「模型能碰到的那一层」，与 selftest（纯函数语义）和 mcp-selftest（协议边界）
+ *   都不同。混进去会让那两套的失败原因变得含糊 —— 一条红到底是规则写错了，还是信封包装错了？
+ *
+ * 盯的五件事：
+ *   ① 白名单真的挡得住（含原型链上的名字，`toString` / `__proto__` 这种）；
+ *   ② 参数校验不做类型强转（"12abc" 不许悄悄变成 12）；
+ *   ③ `cost_ms` 是测量值不是自述值（注入时钟证明）；
+ *   ④ 证据只认带 `source` 的条目（没出处 = Critic 无法核验）；
+ *   ⑤ 跨等价类降级必须被拒（否则会静默改变语义）。
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { checkAssertCount } from "./assert-count.mjs";
+import { registry } from "../agent/index.mjs";
+import { validateArgs, createRegistry, EQUIV } from "../agent/registry.mjs";
+import { checkEnvelope, evidenceFromHits, normalizeConfidence, ERR, okEnvelope, failEnvelope } from "../agent/envelope.mjs";
+import { PROMPT_VERSION, MAX_STEPS, extractJSON, validatePlan, planByRules, plan, planFailEnvelope } from "../agent/planner.mjs";
+import { runPlan, resolveRef, bindArgs, MAX_RETRY } from "../agent/executor.mjs";
+import { createRunLog } from "../agent/runlog.mjs";
+import { critique, buildRubric, CAUSE, MAX_FIX_OPS } from "../agent/critic.mjs";
+import { createMemory, LIMITS } from "../agent/memory.mjs";
+import { runAgent, MAX_REPLAN } from "../agent/loop.mjs";
+
+const HERE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+let pass = 0;
+let fail = 0;
+function ck(name, cond, extra = "") {
+  if (cond) { pass++; console.log(`  ✓ ${name}`); }
+  else { fail++; console.log(`  ✗ ${name}  ${extra}`); }
+}
+
+console.log("\n=== Agent 层自检 ===");
+
+/* ── 1. 注册表完整性 ── */
+console.log("\n1. 注册表：13 个工具，12 可执行 + 1 控制流");
+{
+  ck("工具总数 13", registry.size === 13, `实际 ${registry.size}`);
+  const names = registry.names;
+  ck("名字唯一", new Set(names).size === names.length);
+  ck("全部小写 + 下划线", names.every((n) => /^[a-z][a-z0-9_]*$/.test(n)), names.filter((n) => !/^[a-z][a-z0-9_]*$/.test(n)).join(","));
+
+  const desc = registry.describe();
+  ck("每个工具都有 inputSchema 且是 object", desc.every((t) => t.inputSchema?.type === "object"));
+  ck("每个工具都有 title", desc.every((t) => typeof t.title === "string" && t.title.length > 0));
+  ck("每个工具都有合法等价类", desc.every((t) => Object.values(EQUIV).includes(t.equiv_class)));
+
+  const control = desc.filter((t) => t.equiv_class === EQUIV.CONTROL).map((t) => t.name);
+  ck("控制流工具只有 ask_user", control.length === 1 && control[0] === "ask_user", control.join(","));
+  ck("可执行工具 12 个", desc.length - control.length === 12, String(desc.length - control.length));
+
+  // 同一等价类内候选裁剪（Planner 的"单轮候选 ≤5"）
+  const lints = registry.candidatesOf(EQUIV.LINT);
+  ck("lint 类候选 ≤5", lints.length <= 5, String(lints.length));
+  ck("lint 类含三个判断工具", ["lint_listing", "precheck_upload", "analyze_coverage"].every((n) => lints.includes(n)), lints.join(","));
+
+  ck("只有 amazon_suggest 标了 openWorld", desc.filter((t) => t.openWorld).map((t) => t.name).join(",") === "amazon_suggest");
+}
+
+/* ── 2. 白名单 ── */
+console.log("\n2. 白名单：不存在的工具名必须被拒，且提示可用清单");
+{
+  const r1 = await registry.invoke("no_such_tool", {});
+  ck("未知工具 → ok:false", r1.ok === false);
+  ck("未知工具 → tool_not_found", r1.error?.code === ERR.NOT_FOUND, r1.error?.code);
+  ck("未知工具 → hint 列出可用工具", String(r1.error?.hint || "").includes("lint_listing"));
+
+  const r2 = await registry.invoke("LINT_LISTING", {});
+  ck("大小写敏感（LINT_LISTING 被拒）", r2.ok === false && r2.error.code === ERR.NOT_FOUND);
+
+  // 原型链名字：`has` 走 Map，天然不会命中 toString / __proto__。
+  for (const evil of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+    const r = await registry.invoke(evil, {});
+    ck(`原型链名字被拒：${evil}`, r.ok === false && r.error.code === ERR.NOT_FOUND);
+  }
+
+  ck("registry.has 只认注册过的", registry.has("lint_listing") && !registry.has("toString"));
+}
+
+/* ── 3. 参数校验 ── */
+console.log("\n3. 参数校验：不做类型强转，缺参/超限一律 arg_error");
+{
+  const miss = await registry.invoke("mine_keywords", {});
+  ck("缺必填 → arg_error", miss.ok === false && miss.error.code === ERR.ARG, miss.error?.code);
+  ck("缺必填的提示点名参数", String(miss.error?.message || "").includes("text"));
+
+  const wrongType = await registry.invoke("mine_keywords", { text: 123 });
+  ck("类型错 → arg_error", wrongType.ok === false && wrongType.error.code === ERR.ARG);
+
+  const badEnum = await registry.invoke("keyword_snapshot", { sort: "price" });
+  ck("enum 非法 → arg_error", badEnum.ok === false && badEnum.error.code === ERR.ARG);
+
+  const overMax = await registry.invoke("mine_keywords", { text: "x", top: 9999 });
+  ck("maximum 超限 → arg_error", overMax.ok === false && overMax.error.code === ERR.ARG);
+
+  const overItems = await registry.invoke("keyword_weights", { titles: Array.from({ length: 201 }, (_, i) => `title ${i}`) });
+  ck("maxItems 超限 → arg_error", overItems.ok === false && overItems.error.code === ERR.ARG);
+
+  const emptyStr = await registry.invoke("mine_keywords", { text: "" });
+  ck("空字符串视为缺失 → arg_error", emptyStr.ok === false && emptyStr.error.code === ERR.ARG);
+
+  // 类型强转是这里的头号禁区：'12abc' 若能变成 12，参数错误就会伪装成业务错误。
+  const schema = { type: "object", properties: { n: { type: "number" } } };
+  ck("不做类型强转：字符串不满足 number", validateArgs(schema, { n: "12" }).length === 1);
+  ck("整数满足 number", validateArgs(schema, { n: 12 }).length === 0);
+  ck("不认识的参数被忽略（不报错）", validateArgs(schema, { n: 1, zzz: "x" }).length === 0);
+}
+
+/* ── 4. 信封 ── */
+console.log("\n4. 信封：成功/失败互斥，cost_ms 由 registry 测量");
+{
+  const okEnv = await registry.invoke("diagnose_driver", { text: "这是一款省力的拖把，解决弯腰问题" });
+  ck("成功信封 ok:true", okEnv.ok === true);
+  ck("成功信封 error:null", okEnv.error === null);
+  ck("成功信封 data 非 null", okEnv.data !== null);
+  ck("成功信封带 equiv_class", okEnv.equiv_class === EQUIV.PROMPT, okEnv.equiv_class);
+
+  const bad = await registry.invoke("no_such_tool", {});
+  ck("失败信封 ok:false", bad.ok === false);
+  ck("失败信封 data:null", bad.data === null);
+  ck("失败信封 error.code 在四类内", ["tool_error", "arg_error", "rule_blocked", "model_timeout", "tool_not_found"].includes(bad.error.code));
+
+  // 注入时钟：证明 cost_ms 是 registry 用注入的 now() 算的，不是工具自己写的。
+  let t = 1000;
+  const timed = await registry.invoke("diagnose_driver", { text: "x" }, { now: () => (t += 7) });
+  ck("cost_ms 来自注入时钟（7ms）", timed.cost_ms === 7, String(timed.cost_ms));
+
+  ck("confidence 越界归 null", normalizeConfidence(1.5) === null && normalizeConfidence(-0.1) === null);
+  ck("confidence 合法值保留三位", normalizeConfidence(0.12345) === 0.123);
+  ck("confidence 缺失给 null（不猜 0.8）", normalizeConfidence(undefined) === null);
+
+  ck("checkEnvelope 抓得住成功带 error", checkEnvelope({ ...okEnvelope(1), error: { code: "tool_error" } }).length > 0);
+  ck("checkEnvelope 抓得住失败缺 error", checkEnvelope({ ...failEnvelope(ERR.TOOL, "x"), error: null }).length > 0);
+  ck("checkEnvelope 抓得住非法 code", checkEnvelope(failEnvelope("boom", "x")).length > 0);
+  ck("合法成功信封 0 问题", checkEnvelope(okEnvelope({ a: 1 })).length === 0);
+  ck("合法失败信封 0 问题", checkEnvelope(failEnvelope(ERR.ARG, "x")).length === 0);
+}
+
+/* ── 5. 证据 ── */
+console.log("\n5. 证据：只认带 source 的条目");
+{
+  ck("无 source 的条目被剔除", evidenceFromHits([{ id: "P-01", detail: "x" }]).length === 0);
+  ck("有 source 的条目保留", evidenceFromHits([{ id: "P-01", source: "amazon-guide", level: "P" }]).length === 1);
+  ck("level 非 P/C 一律降为 C", evidenceFromHits([{ id: "X", source: "s", level: "Z" }])[0].level === "C");
+  ck("证据有上限（默认 200）", evidenceFromHits(Array.from({ length: 300 }, (_, i) => ({ id: `R${i}`, source: "s" }))).length === 200);
+
+  // 真实调用：超长标题必须命中 P 级规则，且 evidence 能对上规则号。
+  const over = "a".repeat(260);
+  const lint = await registry.invoke("lint_listing", { title: over, brand: "Test", bullets: ["a", "b", "c"] });
+  ck("超长标题 → 有命中", lint.ok === true && lint.data.counts.hit > 0, JSON.stringify(lint.data?.counts));
+  ck("超长标题 → evidence 非空", lint.evidence.length > 0);
+  ck("evidence 每条都有 rule 与 source", lint.evidence.every((e) => e.rule && e.source));
+}
+
+/* ── 6. 等价类与降级 ── */
+console.log("\n6. 等价类：只有同类能互相顶替");
+{
+  ck("同类可降级：lint_listing → precheck_upload", registry.canDowngrade("lint_listing", "precheck_upload"));
+  ck("同类可降级：mine_keywords → keyword_weights", registry.canDowngrade("mine_keywords", "keyword_weights"));
+  ck("🔴 跨类不可降级：lint_listing → mine_keywords", !registry.canDowngrade("lint_listing", "mine_keywords"));
+  ck("🔴 跨类不可降级：prompt → keyword", !registry.canDowngrade("match_template", "amazon_suggest"));
+  ck("🔴 控制流不参与降级", !registry.canDowngrade("ask_user", "lint_listing") && !registry.canDowngrade("lint_listing", "ask_user"));
+  ck("不存在的工具不可降级", !registry.canDowngrade("nope", "lint_listing"));
+  ck("自己到自己可降级（幂等）", registry.canDowngrade("lint_listing", "lint_listing"));
+}
+
+/* ── 7. 真实调用：业务语义不能走样 ── */
+console.log("\n7. 真实调用：空输入不记通过，缺数据给原因");
+{
+  const empty = await registry.invoke("lint_listing", {});
+  ck("空 listing → 28 条全跳过", empty.data.counts.skipped === 28 && empty.data.counts.checked === 0);
+  ck("🔴 空 listing → hit 0 但不是「通过」", empty.data.counts.hit === 0 && empty.data.conclusion !== "通过");
+
+  const pre = await registry.invoke("precheck_upload", { title: "x", bullets: ["a", "b", "c"] });
+  ck("缺 brand → blockers 里有 brand", pre.data.blockers.some((b) => b.field === "brand"), JSON.stringify(pre.data.blockers));
+  ck("externals 与 blockers 分开返回", Array.isArray(pre.data.externals));
+
+  const sub = await registry.invoke("extract_subject", { message: "帮我出一张白底主图，产品是无线蓝牙耳机" });
+  ck("正常句子能抽出主体", sub.data.subject.length > 0, sub.data.subject);
+  ck("抽到主体 confidence ≥ 0.6（不触发澄清）", sub.confidence >= 0.6, String(sub.confidence));
+
+  const styleOnly = await registry.invoke("extract_subject", { message: "做一张促销海报，走视觉驱动" });
+  ck("🔴 纯风格指令抽不出主体 → confidence 0（该澄清）", styleOnly.confidence === 0, JSON.stringify(styleOnly.data));
+
+  const explicit = await registry.invoke("match_template", { text: "随便", explicitId: "hero-image" });
+  ck("显式指定模板 → confidence 1", explicit.confidence === 1, explicit.data?.source);
+
+  const drv = await registry.invoke("diagnose_driver", { text: "省力拖把，再也不用弯腰" });
+  ck("驱动力诊断有 driver 字段", typeof drv.data.driver === "string", JSON.stringify(drv.data).slice(0, 80));
+
+  const snap = await registry.invoke("keyword_snapshot", {});
+  ck("🔴 没有词库时给 available:false + hint（不是报错）",
+    (snap.data.available === false && String(snap.data.hint || "").length > 0) || snap.data.available === true);
+
+  const ask = await registry.invoke("ask_user", { question: "你这条是哪个产品？", options: ["a", "b", "c"] });
+  ck("ask_user 缺省给「都不是」出口", ask.data.allowNone === true);
+  ck("ask_user 候选 3 个原样返回", ask.data.options.length === 3);
+  ck("ask_user 是 control 类", ask.equiv_class === EQUIV.CONTROL);
+
+  // 超过 3 个候选不是"截断"，是调用方错了 —— 静默截断会让 Planner 以为自己给了 4 个选项。
+  const ask4 = await registry.invoke("ask_user", { question: "x", options: ["a", "b", "c", "d"] });
+  ck("🔴 ask_user 候选超过 3 个 → arg_error（不静默截断）", ask4.ok === false && ask4.error.code === ERR.ARG);
+}
+
+/* ── 8. 契约守卫（源码级） ── */
+console.log("\n8. 契约守卫：工具不许自己填耗时，注册表不许写盘");
+{
+  const toolsSrc = fs.readFileSync(path.join(HERE, "agent", "tools.mjs"), "utf8");
+  const regSrc = fs.readFileSync(path.join(HERE, "agent", "registry.mjs"), "utf8");
+  const envSrc = fs.readFileSync(path.join(HERE, "agent", "envelope.mjs"), "utf8");
+
+  ck("🔴 tools.mjs 不写 cost_ms（耗时只能由 registry 测量）", !/cost_ms\s*:/.test(toolsSrc));
+  // 只查 import 语句，不查注释：注释里提到 mcp/server.mjs 是在说明"同口径"，不是依赖。
+  ck("🔴 tools.mjs 不 import 服务端（避免拉进 http 副作用）", !/from\s+["'][^"']*server\.mjs["']/.test(toolsSrc));
+  ck("🔴 registry.mjs 不 import fs（分发层不写盘）", !/from\s+"node:fs"/.test(regSrc));
+  ck("envelope.mjs 不 import 任何 node 内置模块", !/from\s+"node:/.test(envSrc));
+  ck("registry 校验工具名格式（小写开头）", /a-z0-9_/.test(regSrc));
+}
+
+/* ── 9. 装配守卫 ── */
+console.log("\n9. 装配守卫：坏注册表必须当场抛错，不许带病运行");
+{
+  const base = { title: "t", equiv_class: EQUIV.LINT, inputSchema: { type: "object", properties: {} }, run: () => 1 };
+  ck("空注册表抛错", (() => { try { createRegistry([]); return false; } catch { return true; } })());
+  ck("重复工具名抛错", (() => { try { createRegistry([{ ...base, name: "a" }, { ...base, name: "a" }]); return false; } catch { return true; } })());
+  ck("非法工具名抛错", (() => { try { createRegistry([{ ...base, name: "A-B" }]); return false; } catch { return true; } })());
+  ck("非法等价类抛错", (() => { try { createRegistry([{ ...base, name: "a", equiv_class: "weird" }]); return false; } catch { return true; } })());
+  ck("缺 run 抛错", (() => { try { createRegistry([{ ...base, name: "a", run: undefined }]); return false; } catch { return true; } })());
+  ck("inputSchema 非 object 抛错", (() => { try { createRegistry([{ ...base, name: "a", inputSchema: { type: "string" } }]); return false; } catch { return true; } })());
+  ck("工具 run 抛异常 → 转成 tool_error 信封", await (async () => {
+    const r = createRegistry([{ ...base, name: "boom", run: () => { throw new Error("炸了"); } }]);
+    const e = await r.invoke("boom", {});
+    return e.ok === false && e.error.code === ERR.TOOL && /炸了/.test(e.error.message);
+  })());
+}
+
+/* ── 10. Planner：解析 / 校验 / 规则兜底 / 组合入口 ── */
+console.log("\n10. Planner：只接受可校验的 DAG，不接受自由文本");
+{
+  // 10.1 extractJSON 只做无损处理
+  const ej = (t) => extractJSON(t);
+  ck("纯 JSON 可解析", ej('{"steps":[]}').ok === true);
+  ck("```json 围栏可剥", ej('```json\n{"a":1}\n```').value?.a === 1);
+  ck("前后有废话时取首尾大括号", ej('好的：{"a":2} 以上').value?.a === 2);
+  ck("空内容报错", ej("   ").ok === false);
+  ck("没有 JSON 报错", ej("我觉得应该先质检").ok === false);
+  ck("坏 JSON 报错（不猜、不修尾逗号）", ej('{"a":1,}').ok === false, String(ej('{"a":1,}').error));
+  ck("单引号不被当成 JSON", ej("{'a':1}").ok === false);
+
+  // 10.2 validatePlan 的正反例
+  const good = {
+    goal: "看看这条 listing 有没有问题",
+    steps: [{ id: "s1", tool: "lint_listing", args: { title: "x" }, deps: [] }],
+  };
+  const vg = validatePlan(good, { registry });
+  ck("合法计划通过", vg.ok === true, vg.problems.join("；"));
+  ck("归一化后带 prompt_version", vg.plan?.prompt_version === PROMPT_VERSION, String(vg.plan?.prompt_version));
+  ck("顺序是拓扑序", JSON.stringify(vg.order) === '["s1"]', JSON.stringify(vg.order));
+
+  const bad = (p) => validatePlan(p, { registry }).problems.join("；");
+  ck("🔴 幻觉工具名被拒且列出可用名单", /工具不存在/.test(bad({ steps: [{ id: "s1", tool: "delete_all", args: {}, deps: [] }] })));
+  ck("空 steps 被拒", /非空数组/.test(bad({ steps: [] })));
+  ck("steps 不是数组被拒", /非空数组/.test(bad({ steps: {} })));
+  ck("id 重复被拒", /重复/.test(bad({ steps: [
+    { id: "s1", tool: "lint_listing", args: {}, deps: [] },
+    { id: "s1", tool: "lint_listing", args: {}, deps: [] }] })));
+  ck("id 非法被拒", /id 不合法/.test(bad({ steps: [{ id: "1-a", tool: "lint_listing", args: {}, deps: [] }] })));
+  ck("依赖不存在的步骤被拒", /不存在的步骤/.test(bad({ steps: [{ id: "s1", tool: "lint_listing", args: {}, deps: ["s9"] }] })));
+  ck("自依赖被拒", /不能依赖自己/.test(bad({ steps: [{ id: "s1", tool: "lint_listing", args: {}, deps: ["s1"] }] })));
+  ck("成环被拒", /成环/.test(bad({ steps: [
+    { id: "s1", tool: "lint_listing", args: {}, deps: ["s2"] },
+    { id: "s2", tool: "precheck_upload", args: {}, deps: ["s1"] }] })));
+  ck("参数类型错被拒（不做强转）", /类型应为/.test(bad({ steps: [{ id: "s1", tool: "mine_keywords", args: { text: 123 }, deps: [] }] })));
+  ck("缺必填被拒", /缺少必填参数：text/.test(bad({ steps: [{ id: "s1", tool: "mine_keywords", args: {}, deps: [] }] })));
+  ck("🔴 带 @ 引用不能绕过必填检查", /缺少必填参数：text/.test(bad({ steps: [{ id: "s1", tool: "mine_keywords", args: { top: "@s0.n" }, deps: [] }] })));
+  ck("带 @ 引用时字面量仍要过类型检查", /类型应为/.test(bad({ steps: [{ id: "s1", tool: "mine_keywords", args: { text: "@s0.x", top: "十二" }, deps: [] }] })));
+  ck("反问后面挂下游被拒", /反问必须是终点/.test(bad({ steps: [
+    { id: "s1", tool: "ask_user", args: { question: "哪个产品？" }, deps: [] },
+    { id: "s2", tool: "lint_listing", args: {}, deps: ["s1"] }] })));
+  ck("两个反问被拒", /最多 1 个/.test(bad({ steps: [
+    { id: "s1", tool: "ask_user", args: { question: "a" }, deps: [] },
+    { id: "s2", tool: "ask_user", args: { question: "b" }, deps: [] }] })));
+  const many = { steps: Array.from({ length: MAX_STEPS + 1 }, (_, i) => ({ id: `s${i}`, tool: "lint_listing", args: {}, deps: [] })) };
+  ck(`超过 ${MAX_STEPS} 步被拒`, /超过上限/.test(bad(many)));
+
+  // 10.3 规则计划：确定性 + 不硬凑
+  const listing = { title: "Montessori Busy Board", bullets: ["sensory toy for toddlers"], description: "soft felt board" };
+  const r1 = planByRules("帮我质检一下这条 listing", { listing }, { registry });
+  const r2 = planByRules("帮我质检一下这条 listing", { listing }, { registry });
+  ck("质检意图生成 2 步", r1?.steps.length === 2, String(r1?.steps.length));
+  ck("第一步是 lint_listing", r1?.steps[0].tool === "lint_listing", r1?.steps[0].tool);
+  ck("第二步依赖第一步", JSON.stringify(r1?.steps[1].deps) === '["s1"]', JSON.stringify(r1?.steps[1]?.deps));
+  ck("同样的输入产出完全相同的计划（确定性）", JSON.stringify(r1) === JSON.stringify(r2));
+  ck("没有文案时不给空计划", planByRules("帮我质检一下", {}, { registry }) === null);
+  ck("听不懂就不硬凑", planByRules("今天天气怎么样", { listing }, { registry }) === null);
+
+  const rk = planByRules("挖一下关键词覆盖", { listing }, { registry });
+  ck("关键词意图带出词频 + 覆盖两步", rk?.steps.length === 2 && rk.steps[1].tool === "analyze_coverage", JSON.stringify(rk?.steps.map((s) => s.tool)));
+  ck("覆盖度步骤用 @ 引用上游词表", String(rk?.steps[1].args.keywords).startsWith("@k1"), String(rk?.steps[1]?.args.keywords));
+
+  // 10.4 plan() 的组合行为
+  const noModel = await plan({ goal: "帮我质检一下这条 listing", ctx: { listing }, registry });
+  ck("没模型也能出计划（规则兜底）", noModel.ok === true && noModel.source === "rules", noModel.source);
+  ck("规则兜底写明原因", /未配置模型/.test(String(noModel.fallback_reason)), String(noModel.fallback_reason));
+
+  const badModel = await plan({
+    goal: "帮我质检一下这条 listing", ctx: { listing }, registry,
+    callModel: async () => "我觉得应该先做质检。",
+  });
+  ck("模型输出无 JSON → 退规则且不崩", badModel.ok === true && badModel.source === "rules", badModel.source);
+  ck("退规则时保留模型的问题（可追溯）", /JSON/.test(String(badModel.fallback_reason)), String(badModel.fallback_reason));
+
+  const boomModel = await plan({
+    goal: "帮我质检一下这条 listing", ctx: { listing }, registry,
+    callModel: async () => { throw new Error("upstream 502"); },
+  });
+  ck("模型抛错 → 退规则", boomModel.ok === true && boomModel.source === "rules", boomModel.source);
+  ck("模型抛错原因写进 fallback_reason", /502/.test(String(boomModel.fallback_reason)), String(boomModel.fallback_reason));
+
+  const modelPlan = JSON.stringify({ goal: "质检", steps: [{ id: "s1", tool: "lint_listing", args: { title: "x" }, deps: [] }] });
+  const goodModel = await plan({
+    goal: "随便说点啥", ctx: {}, registry, callModel: async () => "```json\n" + modelPlan + "\n```",
+  });
+  ck("模型给出合法计划 → 用模型的（哪怕规则听不懂）", goodModel.ok === true && goodModel.source === "model", goodModel.source);
+
+  const hollow = await plan({
+    goal: "随便说点啥", ctx: {}, registry,
+    callModel: async () => JSON.stringify({ steps: [{ id: "s1", tool: "not_a_tool", args: {}, deps: [] }] }),
+  });
+  ck("模型给幻觉工具名且规则也不懂 → 如实失败", hollow.ok === false, String(hollow.ok));
+  ck("失败时带具体 problems", /工具不存在/.test(hollow.problems.join("；")), hollow.problems.join("；"));
+  ck("计划失败的信封是 arg_error", planFailEnvelope(["x"]).error.code === ERR.ARG);
+
+  // 注入时钟证明 cost_ms 是测量值
+  let tick = 0;
+  const timed = await plan({ goal: "帮我质检一下这条 listing", ctx: { listing }, registry, now: () => (tick += 7) });
+  ck("plan.cost_ms 由注入时钟测量（7ms）", timed.cost_ms === 7, String(timed.cost_ms));
+}
+
+/* ── 11. Executor：绑定 / 重试 / 降级 / 跳过 / 反问 ── */
+console.log("\n11. Executor：失败只走「重试 → 同类降级 → 上报」三条路");
+{
+  const outputs = { s1: { terms: [{ term: "busy board" }, { term: "montessori" }] } };
+  ck("整段引用取到 data", JSON.stringify(resolveRef("@s1.terms", outputs)) === '[{"term":"busy board"},{"term":"montessori"}]');
+  ck("[*] 展开取出字段数组", JSON.stringify(resolveRef("@s1.terms[*].term", outputs)) === '["busy board","montessori"]');
+  ck("只写 @s1 时返回整个产出", resolveRef("@s1", outputs) === outputs.s1);
+  ck("引用不存在的步骤抛错", (() => { try { resolveRef("@s9.terms", outputs); return false; } catch { return true; } })());
+  ck("字段不存在抛错", (() => { try { resolveRef("@s1.nope", outputs); return false; } catch { return true; } })());
+  ck("引用格式错抛错", (() => { try { resolveRef("@1bad", outputs); return false; } catch { return true; } })());
+  ck("嵌套对象里的引用也会被替换", JSON.stringify(bindArgs({ a: ["@s1"], b: { c: 1 } }, outputs)) === JSON.stringify({ a: [outputs.s1], b: { c: 1 } }));
+  ck("普通字符串原样保留", bindArgs("hello", outputs) === "hello");
+
+  const mk = (name, run, cls = EQUIV.LINT) => ({
+    name, title: name, equiv_class: cls,
+    inputSchema: { type: "object", properties: { n: { type: "number" } } }, run,
+  });
+
+  // 11.1 线性成功
+  const okReg = createRegistry([
+    mk("a_lint", () => ({ data: { v: 1 }, evidence: [{ rule: "R1", source: "S1", level: "P" }] })),
+    mk("b_lint", (a) => ({ data: { v: (a.n || 0) + 1 } })),
+  ]);
+  const okPlan = validatePlan({ steps: [
+    { id: "s1", tool: "a_lint", args: {}, deps: [] },
+    { id: "s2", tool: "b_lint", args: { n: 41 }, deps: ["s1"] },
+  ] }, { registry: okReg }).plan;
+  const r1 = await runPlan(okPlan, { registry: okReg });
+  ck("两步线性计划执行成功", r1.ok === true, JSON.stringify(r1.steps.map((s) => s.status)));
+  ck("上游产出进入 outputs", r1.outputs.s1?.v === 1);
+  ck("下游拿到字面量参数", r1.outputs.s2?.v === 42, String(r1.outputs.s2?.v));
+  ck("证据被聚合", r1.evidence.length === 1 && r1.evidence[0].rule === "R1");
+  ck("没有置信度时给 null（不猜 0.8）", r1.confidence === null, String(r1.confidence));
+
+  // 11.2 重试一次
+  let calls = 0;
+  const flakyReg = createRegistry([mk("flaky_lint", () => { if (calls++ === 0) throw new Error("第一次炸"); return { data: { ok: 1 } }; })]);
+  const flakyPlan = validatePlan({ steps: [{ id: "s1", tool: "flaky_lint", args: {}, deps: [] }] }, { registry: flakyReg }).plan;
+  const r2 = await runPlan(flakyPlan, { registry: flakyReg });
+  ck("工具第一次抛错 → 重试一次后成功", r2.ok === true && calls === 2, `calls=${calls}`);
+
+  // 11.3 同类降级
+  const degReg = createRegistry([
+    mk("alpha_lint", () => { throw new Error("总是失败"); }),
+    mk("beta_lint", () => ({ data: { by: "beta" } })),
+  ]);
+  const degPlan = validatePlan({ steps: [{ id: "s1", tool: "alpha_lint", args: {}, deps: [] }] }, { registry: degReg }).plan;
+  const r3 = await runPlan(degPlan, { registry: degReg });
+  ck("同类替身接管后整体仍成功", r3.ok === true, JSON.stringify(r3.steps.map((s) => s.status)));
+  ck("状态标成 degraded 且写明替身", r3.steps[0].status === "degraded" && r3.steps[0].degraded_to === "beta_lint", JSON.stringify(r3.steps[0]));
+  ck("降级后产出来自替身", r3.outputs.s1?.by === "beta");
+
+  // 11.4 有下游时不降级（替身的数据形状不同，下游会炸）
+  const chainReg = createRegistry([
+    mk("alpha_lint", () => { throw new Error("总是失败"); }),
+    mk("beta_lint", () => ({ data: { by: "beta" } })),
+    mk("gamma_lint", () => ({ data: { by: "gamma" } })),
+  ]);
+  const chainPlan = validatePlan({ steps: [
+    { id: "s1", tool: "alpha_lint", args: {}, deps: [] },
+    { id: "s2", tool: "gamma_lint", args: {}, deps: ["s1"] },
+  ] }, { registry: chainReg }).plan;
+  const r4 = await runPlan(chainPlan, { registry: chainReg });
+  ck("🔴 有下游时不降级（避免数据形状错配）", r4.steps[0].status === "failed", JSON.stringify(r4.steps[0]));
+  ck("上游失败 → 下游 skipped 而不是硬跑", r4.steps[1].status === "skipped", JSON.stringify(r4.steps[1]));
+  ck("整体判失败", r4.ok === false);
+  ck("失败时给信封而不是抛异常", r4.error?.code === ERR.TOOL, String(r4.error?.code));
+
+  // 11.5 反问即终点
+  const askPlan = validatePlan({ steps: [{ id: "s1", tool: "ask_user", args: { question: "是哪个产品？", options: ["A", "B", "C"] }, deps: [] }] }, { registry }).plan;
+  const r5 = await runPlan(askPlan, { registry });
+  ck("反问步骤产出 awaiting_user", r5.awaiting_user?.question === "是哪个产品？", JSON.stringify(r5.awaiting_user));
+  ck("反问时整体不算失败", r5.ok === true);
+
+  // 11.6 参数绑定失败要如实报，不能把 @ 原样塞给工具
+  const bindPlan = validatePlan({ steps: [
+    { id: "s1", tool: "lint_listing", args: {}, deps: [] },
+    { id: "s2", tool: "mine_keywords", args: { text: "@s1.nope" }, deps: ["s1"] },
+  ] }, { registry }).plan;
+  const r6 = await runPlan(bindPlan, { registry });
+  ck("🔴 绑定失败 → arg_error（不是把 @s1.nope 当文本去挖词）", r6.steps[1].status === "failed" && r6.steps[1].error?.code === ERR.ARG, JSON.stringify(r6.steps[1]?.error));
+  ck("绑定失败信息指明是绑定问题", /参数绑定失败/.test(String(r6.steps[1]?.error?.message)), String(r6.steps[1]?.error?.message));
+
+  // 11.7 非法计划不执行
+  const r7 = await runPlan({ steps: [{ id: "s1", tool: "nope", args: {}, deps: [] }] }, { registry });
+  ck("非法计划直接被拒且一步都不跑", r7.ok === false && r7.steps.length === 0 && r7.error?.code === ERR.ARG);
+
+  // 11.8 事件回调坏了不能拖垮执行
+  const r8 = await runPlan(okPlan, { registry: okReg, onEvent: () => { throw new Error("SSE 断了"); } });
+  ck("onEvent 抛错不影响执行", r8.ok === true);
+
+  // 11.9 真实业务链路：规则计划 → 执行
+  const live = planByRules("帮我质检这条 listing 并看关键词覆盖", { listing: { title: "Montessori Busy Board for Toddlers", bullets: ["sensory toy"] } }, { registry });
+  const r9 = await runPlan(live, { registry });
+  ck("规则计划在真实注册表上跑通", r9.ok === true, JSON.stringify(r9.steps.map((s) => [s.id, s.status])));
+  ck("真实链路产出证据（带 source）", r9.evidence.length > 0 && r9.evidence.every((e) => e.source));
+  ck("真实链路每一步都有 cost_ms 测量值", r9.steps.every((s) => typeof s.cost_ms === "number" && s.cost_ms >= 0));
+
+  // 11.10 cost_ms 是测量值
+  let t = 0;
+  const r10 = await runPlan(okPlan, { registry: okReg, now: () => (t += 3) });
+  ck("runPlan.cost_ms 由注入时钟测量", r10.cost_ms > 0 && r10.cost_ms % 3 === 0, String(r10.cost_ms));
+
+  // 11.11 源码守卫：Executor 不许自己出网/写盘
+  const exSrc = fs.readFileSync(path.join(HERE, "agent", "executor.mjs"), "utf8");
+  const plSrc = fs.readFileSync(path.join(HERE, "agent", "planner.mjs"), "utf8");
+  ck("🔴 executor.mjs 不 import fs", !/from\s+"node:fs"/.test(exSrc));
+  ck("🔴 executor.mjs 不 fetch", !/\bfetch\s*\(/.test(exSrc));
+  ck("🔴 planner.mjs 不 fetch / 不读环境变量", !/\bfetch\s*\(/.test(plSrc) && !/process\.env/.test(plSrc));
+  ck("🔴 executor 的降级只走 candidatesOf（同类）", /candidatesOf\(/.test(exSrc) && !/registry\.names\.filter/.test(exSrc));
+}
+
+/* ── 12. 事件日志：断线续传的地基 ── */
+console.log("\n12. runlog：seq 单调 / since 只补未收到的 / 有上限");
+{
+  const log = createRunLog({ maxRuns: 3, maxEvents: 4 });
+  log.append("r1", { type: "a" });
+  log.append("r1", { type: "b" });
+  const third = log.append("r1", { type: "c" });
+  ck("seq 从 1 开始单调递增", third.seq === 3, String(third.seq));
+  ck("since(0) 返回全部", log.since("r1", 0).events.length === 3);
+  ck("since(2) 只返回 seq>2", log.since("r1", 2).events.map((e) => e.seq).join(",") === "3");
+  ck("未 close 时 done=false", log.since("r1", 0).done === false);
+  log.close("r1");
+  ck("close 后 done=true（重连时据此收尾，不重跑）", log.since("r1", 0).done === true);
+  ck("未知 runId 返回 null（调用方要如实说「这次运行没有了」）", log.since("nope", 0) === null);
+
+  // maxEvents：只留最近 4 条，且 seq 不重置（否则重连会重复收到旧事件）
+  for (let i = 0; i < 5; i++) log.append("r2", { type: "x", i });
+  const r2 = log.since("r2", 0).events;
+  ck("超过 maxEvents 丢最旧的", r2.length === 4, String(r2.length));
+  ck("丢弃后 seq 仍单调（每 run 从 1 计，不重置）", r2[0].seq === 2 && r2.at(-1).seq === 5, r2.map((e) => e.seq).join(","));
+
+  // maxRuns：最旧的整次运行被淘汰
+  log.append("r3", { type: "y" });
+  log.append("r4", { type: "y" });
+  log.append("r5", { type: "y" });
+  ck("超过 maxRuns 淘汰最旧的一次", log.since("r1", 0) === null, String(log.size));
+  ck("最近一次的运行仍在", log.since("r5", 0) !== null);
+  ck("runlog 不写盘（只活在内存里）", !/node:fs/.test(fs.readFileSync(path.join(HERE, "agent", "runlog.mjs"), "utf8")));
+}
+
+
+/* ── 13. Critic：只报能定位的问题，只给能执行的动作 ── */
+console.log("\n13. Critic：判断「这次交付成不成立」，而不是「每步有没有报错」");
+{
+  const mkRes = (steps, extra = {}) => ({ ok: steps.every((s) => s.status !== "failed" && s.status !== "skipped"),
+    steps, outputs: {}, evidence: [], confidence: null, cost_ms: 1, awaiting_user: null, error: null, ...extra });
+
+  // 13.1 全部成功且有证据
+  // 判断类任务至少两步才算"读了再判"，所以这里给两步 —— 一步的用例在 13.6 单独测。
+  const good = mkRes([{ id: "s1", tool: "lint_listing", status: "ok", cost_ms: 1 },
+                      { id: "s2", tool: "precheck_upload", status: "ok", cost_ms: 1 }],
+    { evidence: [{ rule: "P1", source: "官方页" }], confidence: 0.9 });
+  const c1 = critique(good, { goal: "质检这条 listing", registry });
+  ck("全成功 + 有证据 → 通过", c1.ok === true && c1.cause_class === CAUSE.NONE, JSON.stringify(c1));
+  ck("通过时 summary 说明产出规模", /通过/.test(c1.summary) && /2 步/.test(c1.summary), c1.summary);
+
+  // 13.2 参数错 → supply_arg（换工具解决不了参数错）
+  const argFail = mkRes([{ id: "s1", tool: "mine_keywords", status: "failed", error: { code: "arg_error", message: "缺少必填参数：text" }, cost_ms: 0 }]);
+  const c2 = critique(argFail, { goal: "挖词", registry });
+  ck("参数错 → cause=arg_mismatch", c2.cause_class === CAUSE.ARG, c2.cause_class);
+  ck("参数错 → fix_op 是 supply_arg（不是换工具）", c2.fix_ops[0]?.op === "supply_arg", JSON.stringify(c2.fix_ops));
+  ck("P 级问题带 step_id（能定位）", c2.failed_checks[0].step_id === "s1", JSON.stringify(c2.failed_checks));
+
+  // 13.3 工具错 → 有同类替身就 switch_tool
+  const toolFail = mkRes([{ id: "s1", tool: "lint_listing", status: "failed", error: { code: "tool_error", message: "炸了" }, cost_ms: 0 }]);
+  const c3 = critique(toolFail, { goal: "质检", registry });
+  ck("工具错 → switch_tool 且目标是同类", c3.fix_ops[0]?.op === "switch_tool" && ["precheck_upload", "analyze_coverage"].includes(c3.fix_ops[0].to), JSON.stringify(c3.fix_ops));
+
+  // 13.4 规则拦截 → 不给"绕过"动作
+  const blocked = mkRes([{ id: "s1", tool: "lint_listing", status: "failed", error: { code: "rule_blocked", message: "标题超限" }, cost_ms: 0 }]);
+  const c4 = critique(blocked, { goal: "质检", registry });
+  ck("🔴 规则拦截 → report_blocked（不重试、不绕过）", c4.fix_ops[0]?.op === "report_blocked", JSON.stringify(c4.fix_ops));
+  ck("规则拦截归到 rule_blocked 而不是 tool_error", c4.cause_class === CAUSE.RULE, c4.cause_class);
+
+  // 13.5 连带跳过
+  const skipped = mkRes([
+    { id: "s1", tool: "lint_listing", status: "failed", error: { code: "tool_error", message: "x" }, cost_ms: 0 },
+    { id: "s2", tool: "precheck_upload", status: "skipped", reason: "上游 s1 失败", cost_ms: 0 },
+  ]);
+  const c5 = critique(skipped, { goal: "质检", registry });
+  ck("被跳过的步骤单独记一条（不混进 failed）", c5.failed_checks.some((c) => c.check === "step_skipped" && c.step_id === "s2"), JSON.stringify(c5.failed_checks));
+  ck("stats 分清 failed / skipped", c5.stats.failed === 1 && c5.stats.skipped === 1, JSON.stringify(c5.stats));
+
+  // 13.6 判断类任务只有 1 步 → 少的是判断，不是数据
+  const oneStep = mkRes([{ id: "s1", tool: "mine_keywords", status: "ok", cost_ms: 1 }], { evidence: [{ rule: "R", source: "S" }] });
+  const c6 = critique(oneStep, { goal: "帮我质检这条 listing", registry });
+  ck("🔴 判断类任务只有 1 步 → too_few_steps", c6.failed_checks.some((c) => c.check === "too_few_steps"), JSON.stringify(c6.failed_checks));
+  ck("并给出 replan 动作", c6.fix_ops.some((o) => o.op === "replan"), JSON.stringify(c6.fix_ops));
+  ck("归到 quality_gap / plan_invalid 之一（不是 tool_error）", [CAUSE.QUALITY, CAUSE.PLAN].includes(c6.cause_class), c6.cause_class);
+
+  // 13.7 证据缺失
+  const noEv = mkRes([{ id: "s1", tool: "lint_listing", status: "ok", cost_ms: 1 }, { id: "s2", tool: "precheck_upload", status: "ok", cost_ms: 1 }]);
+  const c7 = critique(noEv, { goal: "质检这条 listing", registry });
+  ck("判断类无证据 → no_evidence", c7.failed_checks.some((c) => c.check === "no_evidence"), JSON.stringify(c7.failed_checks));
+
+  // 13.8 必填字段 / 置信度
+  const c8 = critique(good, { goal: "质检", rubric: { require_evidence: true, min_steps: 0, require_fields: ["score"], min_confidence: null, forbid_tools: [] } });
+  ck("产出里没有要求的字段 → missing_field", c8.failed_checks.some((c) => c.check === "missing_field"), JSON.stringify(c8.failed_checks));
+  const c9 = critique(good, { goal: "质检", rubric: { require_evidence: true, min_steps: 0, require_fields: [], min_confidence: 0.95, forbid_tools: [] } });
+  ck("置信度低于要求 → low_confidence 且只是 C 级（不判失败）", c9.failed_checks.some((c) => c.check === "low_confidence" && c.severity === "C") && c9.ok === true, JSON.stringify(c9.failed_checks));
+  const noConf = mkRes([{ id: "s1", tool: "lint_listing", status: "ok", cost_ms: 1 },
+                        { id: "s2", tool: "precheck_upload", status: "ok", cost_ms: 1 }],
+    { evidence: [{ rule: "P1", source: "官方页" }], confidence: null });
+  ck("🔴 置信度算不出来时不当作缺陷（只提示）",
+    critique(noConf, { goal: "质检", rubric: { require_evidence: true, min_steps: 0, require_fields: [], min_confidence: 0.5, forbid_tools: [] } })
+      .failed_checks.some((c) => c.check === "confidence_missing" && c.severity === "C"));
+
+  // 13.9 禁止工具 / 空运行
+  const c10 = critique(good, { goal: "质检", plan: { steps: [{ id: "s1", tool: "amazon_suggest" }] }, rubric: { require_evidence: true, min_steps: 0, require_fields: [], min_confidence: null, forbid_tools: ["amazon_suggest"] }, registry });
+  ck("用了禁止的工具 → forbidden_tool", c10.failed_checks.some((c) => c.check === "forbidden_tool"), JSON.stringify(c10.failed_checks));
+  const c11 = critique(mkRes([]), { goal: "质检", registry });
+  ck("一步都没跑 → empty_run", c11.failed_checks.some((c) => c.check === "empty_run"), JSON.stringify(c11.failed_checks));
+
+  // 13.10 有界：重规划过就不能再给 replan
+  const c12 = critique(oneStep, { goal: "帮我质检这条 listing", registry, replanCount: 1 });
+  ck("🔴 replan_count 已用满 → 不再给 replan 动作", !c12.fix_ops.some((o) => o.op === "replan"), JSON.stringify(c12.fix_ops));
+  ck("fix_ops 数量 ≤ 上限", c12.fix_ops.length <= MAX_FIX_OPS, String(c12.fix_ops.length));
+
+  // 13.11 去重
+  const dup = mkRes([
+    { id: "s1", tool: "lint_listing", status: "failed", error: { code: "tool_error", message: "a" }, cost_ms: 0 },
+    { id: "s2", tool: "lint_listing", status: "failed", error: { code: "tool_error", message: "b" }, cost_ms: 0 },
+  ]);
+  const c13 = critique(dup, { goal: "质检", registry });
+  const switches = c13.fix_ops.filter((o) => o.op === "switch_tool");
+  ck("同类动作按 (op, step) 去重后仍逐条可定位",
+    switches.length === 2 && new Set(switches.map((o) => o.step_id)).size === 2, JSON.stringify(c13.fix_ops));
+
+  // 13.12 rubric 从 goal 推
+  ck("判断类需求默认要求证据", buildRubric({ goal: "帮我看看有没有合规问题" }).require_evidence === true);
+  ck("生成类需求默认不要求证据", buildRubric({ goal: "生成一张主图" }).require_evidence === false);
+  ck("没要求阈值时是 null（不编 0.5）", buildRubric({ goal: "质检" }).min_confidence === null);
+  ck("Critic 不写盘 / 不出网", !/node:fs|fetch\s*\(/.test(fs.readFileSync(path.join(HERE, "agent", "critic.mjs"), "utf8")));
+}
+
+/* ── 14. 记忆：三层不许混，偏好不许进分数 ── */
+console.log("\n14. 记忆：run / session / pref 三库分开，pref 不进评分输入");
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clx-agent-mem-"));
+  try {
+    const mem = createMemory({ dir });
+    mem.recordRun({ runId: "r1", goal: "质检", planSource: "rules", ok: true, steps: [{ id: "s1", tool: "lint_listing", status: "ok", cost_ms: 3 }], evidence: [{ rule: "R", source: "S" }], confidence: 0.8, costMs: 9, cause: "none" });
+    const r1 = mem.getRun("r1");
+    ck("recordRun 落盘后可读回", r1 && r1.run_id === "r1" && r1.steps.length === 1, JSON.stringify(r1));
+    ck("run 里不存产出内容（只存状态）", !("outputs" in r1) && !("data" in r1.steps[0]), JSON.stringify(r1.steps[0]));
+    ck("listRuns 按时间倒序（最新的在前）", (() => {
+      mem.recordRun({ runId: "r2", goal: "覆盖", ok: false, cause: "quality_gap", steps: [], evidence: [], costMs: 1 });
+      return mem.listRuns()[0].run_id === "r2";
+    })());
+
+    // 上限：只留 20 条
+    for (let i = 0; i < 25; i++) mem.recordRun({ runId: `x${i}`, goal: "g", ok: true, steps: [], evidence: [], costMs: 1 });
+    ck(`run 只留最近 ${LIMITS.runs} 条（不无界增长）`, mem.listRuns(100).length === LIMITS.runs, String(mem.listRuns(100).length));
+    ck("淘汰的是最旧的", mem.getRun("r1") === null && mem.getRun("x24") !== null);
+
+    // session：多轮与答案
+    mem.appendTurn("s1", { goal: "出图", answers: { subject: "蒙氏忙碌板" }, runId: "r1", ok: true });
+    mem.appendTurn("s1", { goal: "出图", answers: null, runId: "r2", ok: false });
+    ck("会话按轮追加", mem.getSession("s1").length === 2, String(mem.getSession("s1").length));
+    ck("🔴 lastAnswers 跳过空答案，取最近一次真回答", mem.lastAnswers("s1")?.subject === "蒙氏忙碌板", JSON.stringify(mem.lastAnswers("s1")));
+    ck("未知会话返回空数组（不是 null）", Array.isArray(mem.getSession("nope")) && mem.getSession("nope").length === 0);
+
+    // pref
+    mem.setPref("site", { value: "de", ts: 1 });
+    ck("偏好可读回", mem.getPrefs().site?.value === "de", JSON.stringify(mem.getPrefs()));
+
+    // 🆕 出图台账：出图不产生 run，所以单独一本账
+    const call1 = mem.recordImageCall({ mode: "img2img", cost: 0.003, elapsedMs: 38118, ratio: "1:1", size: "1024x1024", ok: true });
+    ck("出图台账：记下 mode / cost / 耗时", call1.mode === "img2img" && call1.cost === 0.003 && call1.elapsed_ms === 38118, JSON.stringify(call1));
+    const call2 = mem.recordImageCall({ mode: "txt2img", cost: null, elapsedMs: 1200, ok: false, error: "HTTP 429" });
+    ck("🔴 上游没返成本 → cost 是 null，不是 0（0 等于宣称没花钱）", call2.cost === null, JSON.stringify(call2));
+    ck("失败也要记账（这次没拿到图，但额度/时间已经花了）", call2.ok === false && call2.error.includes("429"), JSON.stringify(call2));
+    ck("台账按时间倒序（最新的在前）", mem.listImageCalls()[0].ts >= mem.listImageCalls()[1].ts);
+    ck("未知 mode 一律归 txt2img（不许造第三种）", mem.recordImageCall({ mode: "weird" }).mode === "txt2img");
+    for (let i = 0; i < LIMITS.imageCalls + 5; i++) mem.recordImageCall({ mode: "txt2img", cost: null, elapsedMs: i });
+    ck(`出图台账只留最近 ${LIMITS.imageCalls} 条（不无界增长）`, mem.listImageCalls(999).length === LIMITS.imageCalls, String(mem.listImageCalls(999).length));
+    ck("台账与 run 是两本账（互不覆盖）", mem.listRuns(999).every((r) => !("cost" in r)) && mem.listImageCalls(5).every((c) => !("run_id" in c)));
+
+    // 🔴 核心约束：偏好不进评分输入
+    const scoring = mem.forScoring();
+    ck("🔴 forScoring() 不含 prefs（偏好不进任何分数）", !("prefs" in scoring), Object.keys(scoring).join(","));
+    ck("forScoring() 含 runs 与 sessions", Array.isArray(scoring.runs) && typeof scoring.sessions === "object");
+
+    // 坏文件不崩
+    fs.writeFileSync(path.join(dir, "memory.json"), "{ 坏掉的 json", "utf8");
+    ck("记忆文件读坏 → 当空处理，不抛异常", (() => { try { mem.listRuns(); return true; } catch { return false; } })());
+    ck("读坏后仍能继续写（自愈）", (() => { mem.recordRun({ runId: "after", goal: "g", ok: true, steps: [], evidence: [], costMs: 1 }); return mem.getRun("after") !== null; })());
+
+    ck("createMemory 不给 dir 直接抛错（防止误写真实数据）", (() => { try { createMemory({}); return false; } catch { return true; } })());
+    ck("落盘是原子替换（不留 .tmp）", !fs.existsSync(path.join(dir, "memory.json.tmp")));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/* ── 15. 主循环：规划→执行→评审→有界重规划，反问即暂停 ── */
+console.log("\n15. 主循环：重规划最多 1 次 / 反问即暂停 / 结论如实");
+{
+  const listing = { title: "Montessori Busy Board for Toddlers", bullets: ["sensory toy for kids"] };
+
+  const r1 = await runAgent({ goal: "帮我质检这条 listing", ctx: { listing }, registry });
+  ck("规则计划跑通 → ok 且 critique 也通过", r1.ok === true && r1.critique.ok === true, JSON.stringify(r1.critique.failed_checks));
+  ck("stage=run（不是 awaiting_user）", r1.stage === "run", r1.stage);
+  ck("重规划次数 0", r1.replan_count === 0, String(r1.replan_count));
+
+  const r2 = await runAgent({ goal: "今天天气怎么样", registry });
+  ck("听不懂 → ok:false 且 stage=plan", r2.ok === false && r2.stage === "plan", `${r2.ok}/${r2.stage}`);
+  ck("计划失败也带 critique（下游统计不缺字段）", r2.critique?.cause_class === "plan_invalid", String(r2.critique?.cause_class));
+
+  // 反问：模型给 ask_user → 暂停；带 answers 再来 → 继续
+  const askPlan = JSON.stringify({ goal: "出图", steps: [{ id: "s1", tool: "ask_user", args: { question: "是哪个产品？", options: ["蒙氏板", "陶瓷杯", "收纳盒"] }, deps: [] }] });
+  const lintPlan = JSON.stringify({ goal: "质检", steps: [{ id: "s1", tool: "lint_listing", args: { title: "x" }, deps: [] }] });
+  let n = 0;
+  const askRun = await runAgent({
+    goal: "帮我出图", registry, callModel: async () => (n++ === 0 ? askPlan : lintPlan),
+  });
+  ck("🔴 计划里有反问 → stage=awaiting_user", askRun.stage === "awaiting_user" && askRun.awaiting_user?.question === "是哪个产品？", JSON.stringify(askRun.awaiting_user));
+  ck("反问时不判失败（等用户回答，不是错误）", askRun.ok === true, String(askRun.ok));
+
+  const resumed = await runAgent({
+    goal: "帮我出图", answers: { choice: "蒙氏板" }, registry, callModel: async () => lintPlan,
+  });
+  ck("带 answers 再调 → 继续执行", resumed.stage === "run" && resumed.ok === true, `${resumed.stage}/${resumed.ok}`);
+
+  // 有界重规划：先给"只有 1 步且无证据"的计划，critique 要求 replan
+  const weak = JSON.stringify({ goal: "质检", steps: [{ id: "s1", tool: "mine_keywords", args: { text: "busy board" }, deps: [] }] });
+  const strong = JSON.stringify({ goal: "质检", steps: [
+    { id: "s1", tool: "lint_listing", args: { title: "Busy Board" }, deps: [] },
+    { id: "s2", tool: "precheck_upload", args: { title: "Busy Board" }, deps: ["s1"] },
+  ] });
+  let k = 0;
+  const re = await runAgent({ goal: "帮我质检这条 listing", registry, callModel: async () => (k++ === 0 ? weak : strong) });
+  ck("🔴 弱计划被判 P 级问题并触发一次重规划", re.replan_count === 1, String(re.replan_count));
+  ck("重规划后计划变强 → 整体通过", re.ok === true, JSON.stringify(re.critique?.failed_checks));
+  ck("最终用的是第二版计划（两步）", re.plan.steps.length === 2, String(re.plan.steps.length));
+
+  let j = 0;
+  const stuck = await runAgent({ goal: "帮我质检这条 listing", registry, callModel: async () => (j++ === 0 ? weak : weak) });
+  ck("🔴 两次都给弱计划 → 重规划次数仍是 1（有界）", stuck.replan_count === 1, String(stuck.replan_count));
+  ck("并且如实判失败（不装作部分成功）", stuck.ok === false, String(stuck.ok));
+  ck("失败原因归到 quality_gap / plan_invalid", ["quality_gap", "plan_invalid"].includes(stuck.critique.cause_class), stuck.critique.cause_class);
+
+  // 记忆接线
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clx-agent-loop-"));
+  try {
+    const mem = createMemory({ dir });
+    await runAgent({ goal: "帮我质检这条 listing", ctx: { listing }, registry, memory: mem, runId: "run-A", sessionId: "sess-A" });
+    ck("主循环把运行写进记忆", mem.getRun("run-A")?.ok === true, JSON.stringify(mem.getRun("run-A")?.ok));
+    ck("会话记下这一轮", mem.getSession("sess-A").length === 1);
+    ck("记忆里不含产出内容", !JSON.stringify(mem.listRuns()).includes("Montessori Busy Board for Toddlers"), "含有输入文案");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 写操作预览：不确认不执行（W5）。用一个 fixture 写工具验，不往真注册表塞假工具。
+  const writeTool = {
+    name: "save_thing", title: "写点东西", equiv_class: EQUIV.STATE,
+    requires_confirmation: true,
+    inputSchema: { type: "object", properties: { v: { type: "string" } } },
+    run: (a) => ({ data: { saved: a.v || "x" } }),
+  };
+  const writeReg = createRegistry([writeTool]);
+  const writePlanText = JSON.stringify({ goal: "存一下", steps: [{ id: "s1", tool: "save_thing", args: { v: "a" }, deps: [] }] });
+  const wv = validatePlan(JSON.parse(writePlanText), { registry: writeReg });
+  ck("写操作不再被当成非法计划（否则预览做不出来）", wv.ok === true, wv.problems.join("；"));
+  ck("写操作步骤被标记 needs_confirmation", wv.plan?.steps[0].needs_confirmation === true);
+
+  const blocked = await runPlan(wv.plan, { registry: writeReg });
+  ck("🔴 未确认的写操作在 executor 被挡成 blocked", blocked.steps[0].status === "blocked" && blocked.steps[0].error?.code === ERR.RULE, JSON.stringify(blocked.steps[0]));
+  ck("被挡住的写操作没有产生输出", !("s1" in blocked.outputs), JSON.stringify(blocked.outputs));
+
+  const wEvents = [];
+  const preview = await runAgent({ goal: "存一下", registry: writeReg, callModel: async () => writePlanText, onEvent: (e) => wEvents.push(e) });
+  ck("🔴 未确认 → stage=awaiting_confirmation 并给预览", preview.stage === "awaiting_confirmation" && preview.preview?.length === 1, JSON.stringify(preview.preview));
+  ck("预览里写明要动哪个工具、带什么参数", preview.preview?.[0]?.tool === "save_thing" && preview.preview[0].args?.v === "a", JSON.stringify(preview.preview?.[0]));
+  ck("预览阶段一步都没执行", preview.steps.length === 0, String(preview.steps.length));
+  // 🔴 没有 run_done，SSE 客户端就不知道"这一轮结束了、在等你确认"，界面会一直停在"规划中…"。
+  ck("🔴 预览阶段也发 run_done（带 awaiting_confirmation）", wEvents.some((e) => e.type === "run_done" && e.stage === "awaiting_confirmation" && e.preview_count === 1), JSON.stringify(wEvents.map((e) => e.type)));
+  ck("预览阶段没有 step_start（确实一步都没跑）", !wEvents.some((e) => e.type === "step_start"), JSON.stringify(wEvents.map((e) => e.type)));
+
+  const confirmed = await runAgent({ goal: "存一下", registry: writeReg, callModel: async () => writePlanText, confirm: true });
+  ck("确认后才真执行", confirmed.stage === "run" && confirmed.outputs.s1?.saved === "a", JSON.stringify(confirmed.outputs));
+
+  // 源码守卫
+  const loopSrc = fs.readFileSync(path.join(HERE, "agent", "loop.mjs"), "utf8");
+  ck("🔴 重规划上限是常量而不是散落的数字", /MAX_REPLAN\s*=\s*1/.test(loopSrc));
+  ck("🔴 loop 不自己调工具（只经 runPlan）", !/registry\.invoke\(/.test(loopSrc));
+  ck("loop 不 fetch", !/\bfetch\s*\(/.test(loopSrc));
+}
+
+/* ── 15b. A-4 / A-5：模型调用台账 + 决策轨迹落盘 ───────────────────
+ * 🔴 这一节守的是两件**可观测性**的事：
+ *   ① 这一轮模型调了多少 token、花了多少时间（llm_calls）；
+ *   ② 它**为什么**这么判（decisions + steps[].why）。
+ *   没有它们，复盘只看得到"做了什么"，看不到"它在哪一步想错了" ——
+ *   而后者才是复盘真正要的东西。
+ *
+ * 🔴 契约铁律：usage **原样落盘**，上游没返就是 null，**不许按字符数估算**。
+ *   估算值一旦进了账本就成了"账目"，比没有账目更坏。
+ */
+console.log("\n15b. 可观测落盘：llm_calls（模型调用台账）/ decisions + steps.why（决策轨迹）");
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clx-agent-obs-"));
+  try {
+    const mem = createMemory({ dir });
+
+    /* ── ① callModel 返回**裸字符串**（11 处测试替身就是这样写的）仍要能用 ── */
+    const legacy = await plan({
+      goal: "帮我质检这条 listing",
+      ctx: { listing: { title: "A mug" } },
+      registry,
+      callModel: async () => "```json\n{\"steps\":[{\"id\":\"s1\",\"tool\":\"lint_listing\",\"args\":{},\"deps\":[],\"why\":\"先看有没有硬伤\"}]}\n```",
+    });
+    ck("🔴 callModel 返回裸字符串时 planner 照常工作（零破坏解包）", legacy.ok === true, JSON.stringify(legacy.problems || legacy.source));
+    ck("裸字符串时 usage 是 null（不是估算值）", Array.isArray(legacy.llm_calls) && legacy.llm_calls.length === 1 && legacy.llm_calls[0].usage === null,
+      JSON.stringify(legacy.llm_calls));
+
+    /* ── ② callModel 返回 { text, usage, model }（真实服务端的形态）── */
+    const rich = await plan({
+      goal: "帮我质检这条 listing",
+      ctx: { listing: { title: "A mug" } },
+      registry,
+      callModel: async () => ({
+        text: "```json\n{\"steps\":[{\"id\":\"s1\",\"tool\":\"lint_listing\",\"args\":{},\"deps\":[],\"why\":\"先看有没有硬伤\"}]}\n```",
+        usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 },
+        model: "stub-model",
+      }),
+    });
+    ck("callModel 返回对象时也能正常规划", rich.ok === true, JSON.stringify(rich.problems || rich.source));
+    ck("🔴 usage 原样透传（不估算、不改写）",
+      rich.llm_calls?.[0]?.usage?.total_tokens === 150, JSON.stringify(rich.llm_calls));
+    ck("model 名也带上了（账目要能对到是哪次调用）", rich.llm_calls?.[0]?.model === "stub-model", JSON.stringify(rich.llm_calls));
+
+    /* ── ③ 落盘：llm_calls / decisions / steps.why ── */
+    mem.recordRun({
+      runId: "obs1", goal: "质检", planSource: "model", ok: true,
+      steps: [{ id: "s1", tool: "lint_listing", status: "ok", why: "先看有没有硬伤", cost_ms: 3 }],
+      evidence: [], confidence: 0.9, costMs: 9, cause: "none",
+      decisions: ["先看有没有硬伤", "归因：none"],
+      llmCalls: [{ model: "stub-model", usage: { total_tokens: 150 }, durationMs: 42 }],
+    });
+    const r = mem.getRun("obs1");
+    ck("🔴 steps 里带上了 why（决策轨迹的最小单位）", r.steps[0].why === "先看有没有硬伤", JSON.stringify(r.steps[0]));
+    ck("🔴 decisions 落盘了", Array.isArray(r.decisions) && r.decisions.length === 2, JSON.stringify(r.decisions));
+    ck("🔴 llm_calls 落盘了（model + usage + 耗时）",
+      Array.isArray(r.llm_calls) && r.llm_calls[0].model === "stub-model" && r.llm_calls[0].usage?.total_tokens === 150 && r.llm_calls[0].durationMs === 42,
+      JSON.stringify(r.llm_calls));
+
+    /* ── ④ 限量：≤10 条 / 每条 ≤120 字（与 evidence_count 同一套克制）── */
+    mem.recordRun({
+      runId: "obs2", goal: "g", ok: true, steps: [], evidence: [], costMs: 1,
+      decisions: Array.from({ length: 30 }, (_, i) => `第${i}条`),
+    });
+    const r2 = mem.getRun("obs2");
+    ck("🔴 decisions 最多留 10 条（不无界增长）", r2.decisions.length === 10, String(r2.decisions.length));
+    mem.recordRun({ runId: "obs3", goal: "g", ok: true, steps: [], evidence: [], costMs: 1, decisions: ["x".repeat(500)] });
+    ck("🔴 每条 decisions 最多 120 字", mem.getRun("obs3").decisions[0].length === 120, String(mem.getRun("obs3").decisions[0].length));
+    mem.recordRun({ runId: "obs4", goal: "g", ok: true, steps: [{ id: "s", tool: "t", status: "ok", why: "y".repeat(500), cost_ms: 1 }], evidence: [], costMs: 1 });
+    ck("steps.why 同样限量 120 字", mem.getRun("obs4").steps[0].why.length === 120, String(mem.getRun("obs4").steps[0].why.length));
+
+    /* ── ⑤ 历史兼容：旧 run 没有这两个字段 → 读侧 ?? [] ── */
+    fs.writeFileSync(path.join(dir, "memory.json"), JSON.stringify({ runs: [{ run_id: "legacy", ts: 1, steps: [{ id: "s1", tool: "t", status: "ok" }] }] }), "utf8");
+    const legacyRun = mem.getRun("legacy");
+    ck("🔴 历史兼容：旧 run 没有 decisions → 读侧给 []（零迁移、零回填）",
+      Array.isArray(legacyRun.decisions) && legacyRun.decisions.length === 0, JSON.stringify(legacyRun.decisions));
+    ck("🔴 历史兼容：旧 run 没有 llm_calls → 读侧给 []", Array.isArray(legacyRun.llm_calls) && legacyRun.llm_calls.length === 0, JSON.stringify(legacyRun.llm_calls));
+    ck("🔴 历史兼容：旧 run 的 step 没有 why → 读侧给空串", legacyRun.steps[0].why === "", JSON.stringify(legacyRun.steps[0]));
+
+    /* ── ⑥ 一次真实运行后，记忆里真的有 decisions 与 why ── */
+    const mem2 = createMemory({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "clx-agent-run-")) });
+    const r2b = await runAgent({
+      goal: "帮我质检这条 listing",
+      ctx: { listing: { title: "A mug", bullets: ["b"], description: "d", searchTerms: "" } },
+      registry,
+      callModel: async () => "```json\n{\"steps\":[{\"id\":\"s1\",\"tool\":\"lint_listing\",\"args\":{},\"deps\":[],\"why\":\"先看有没有硬伤\"}]}\n```",
+      runId: "run-obs",
+      memory: mem2,
+    });
+    const stored = mem2.getRun("run-obs");
+    ck("🔴 一次真实运行后，记忆里落下了 decisions", Array.isArray(stored?.decisions) && stored.decisions.length > 0, JSON.stringify(stored?.decisions));
+    ck("🔴 decisions 里带上了计划的 why", stored.decisions.some((d) => /硬伤/.test(d)), JSON.stringify(stored?.decisions));
+    ck("🔴 steps 里也带上了 why", stored.steps[0]?.why === "先看有没有硬伤", JSON.stringify(stored?.steps?.[0]));
+    ck("🔴 llm_calls 也落盘了（这一轮真的调过模型）", Array.isArray(stored?.llm_calls) && stored.llm_calls.length >= 1, JSON.stringify(stored?.llm_calls));
+    ck("🔴 envelope 没多出 usage 字段（不许按字符数估算成本塞进信封）", !("usage" in (r2b || {})), Object.keys(r2b || {}).join(","));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  /* ── ⑦ 11 处测试替身一处都没改（零破坏解包的实证）──
+   * 🔴 为什么逐条列出而不是只数个数：
+   *    "数量对得上"证明不了"内容没被改"（改一处、删一处，个数不变）。
+   *    逐条比对表达式本身，才是"一处都没动"的真证明。
+   */
+  const st = fs.readFileSync(path.join(HERE, "tools", "agent-selftest.mjs"), "utf8");
+  const ev = fs.readFileSync(path.join(HERE, "tools", "agent-eval.mjs"), "utf8");
+  const LEGACY_DOUBLES = [
+    [st, `callModel: async () => "我觉得应该先做质检。"`],
+    [st, `callModel: async () => { throw new Error("upstream 502"); }`],
+    [st, 'callModel: async () => "```json\\n" + modelPlan + "\\n```"'],
+    [st, `callModel: async () => JSON.stringify({ steps: [{ id: "s1", tool: "not_a_tool", args: {}, deps: [] }] })`],
+    [st, `callModel: async () => (n++ === 0 ? askPlan : lintPlan)`],
+    [st, `callModel: async () => lintPlan`],
+    [st, `callModel: async () => (k++ === 0 ? weak : strong) }`],
+    [st, `callModel: async () => (j++ === 0 ? weak : weak) }`],
+    [st, `callModel: async () => writePlanText, onEvent: (e) => wEvents.push(e) }`],
+    [st, `callModel: async () => writePlanText, confirm: true }`],
+    [ev, `async () => t.model`],
+  ];
+  const changed = LEGACY_DOUBLES.filter(([src, needle]) => !src.includes(needle));
+  ck(`🔴 11 处测试替身一处都没改（逐条比对，仍是返回裸字符串的写法）`,
+    changed.length === 0, `被改动的：${changed.map(([, n]) => n.slice(0, 60)).join(" | ")}`);
+  ck("🔴 替身一个都没被改成返回对象（否则就是破坏性变更）",
+    !LEGACY_DOUBLES.some(([src, needle]) => src.includes(needle.replace("async () =>", "async () => ({ text:"))),
+    "有替身被改成了对象返回");
+}
+
+/* ── 16. 汇总 ── */
+fail += checkAssertCount("agent", pass);
+console.log("\n" + "—".repeat(60));
+console.log(`共 ${pass + fail} 条断言：通过 ${pass}，失败 ${fail}`);
+if (fail === 0) console.log("全部通过 ✓");
+process.exit(fail === 0 ? 0 : 1);
+````
+
+#### `tools/agent-eval.mjs`
+
+> 离线评测：40 条金标 / 160 个判定点，覆盖规则意图、计划层注入（坏计划被拒 + 规则接管）、执行层注入（超时 / 报错 / 降级）、质量层（无证据 / 缺字段）；P0 判据只有一条 —— 「无证据却判通过」
+>
+> 239 行｜10.6 KB｜sha256:9693246051
+
+````javascript
+#!/usr/bin/env node
+/**
+ * Agent 离线评测：跑 40 条金标任务，产出指标报表。
+ *
+ * 为什么要有它：
+ *   自检回答的是"代码按契约工作吗"，评测回答的是"任务做对了吗"。
+ *   前者全绿而后者崩掉，是这个项目最怕的一种失败 —— 所有断言都过，
+ *   用户拿到的东西却不能用。所以两份东西必须分开存在。
+ *
+ * 为什么离线：这里不联网、不调模型。`model` 字段是**预置的模型输出样本**，
+ *   用来验证"模型给了坏东西时系统怎么反应"，比真调模型更可复现。
+ *
+ * 判定点（每条任务 1–3 个，合计 80 个）：
+ *   ① ok / stage 与金标一致
+ *   ② 计划里必须出现的工具都出现了（计划命中）
+ *   ③ cause_class 与金标一致（归因对不对）
+ *   ④ 每步最终状态与金标一致（failed / skipped / degraded）
+ *   ⑤ critique 里必须出现指定的 check
+ *   ⑥ 🔴 没有"无证据却判通过"（假结论）—— 这是唯一的 P0，出现即整体不通过
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { registry } from "../agent/index.mjs";
+import { runAgent } from "../agent/loop.mjs";
+import { buildRubric } from "../agent/critic.mjs";
+import { failEnvelope, ERR } from "../agent/envelope.mjs";
+
+const HERE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const FIXTURE = path.join(HERE, "tools", "fixtures", "agent-gold.json");
+const OUT_MD = path.join(HERE, "docs", `Agent评测报告-${new Date().toISOString().slice(0, 10)}.md`);
+const OUT_JSON = path.join(HERE, "tools", "fixtures", "agent-eval-result.json");
+
+/** 故障注入：包装真注册表，只改 invoke，其余（describe/candidatesOf）原样透传。 */
+function faultRegistry(fault) {
+  if (!fault) return registry;
+  let calls = 0;
+  return {
+    ...registry,
+    names: registry.names,
+    has: (n) => registry.has(n),
+    describe: () => registry.describe(),
+    candidatesOf: (c, l) => registry.candidatesOf(c, l),
+    canDowngrade: (a, b) => registry.canDowngrade(a, b),
+    // 🔴 注入的故障也要返回**信封**，不是抛异常：registry.invoke 的契约是"永不抛"，
+    //    抛出去会绕过 executor 的重试/降级逻辑，测的就不是真实链路了。
+    invoke: async (name, args, opts) => {
+      if (name === fault.tool) {
+        calls++;
+        const mode = fault.mode || "boom";
+        if (mode === "flaky" && calls > 1) return registry.invoke(name, args, opts);
+        return failEnvelope(ERR.TOOL,
+          mode === "timeout" ? `${name} 执行失败：upstream timed out` : `${name} 执行失败：注入故障`,
+          "这属于工具内部错误，不要用同名参数重试超过 1 次。");
+      }
+      return registry.invoke(name, args, opts);
+    },
+  };
+}
+
+const checks = [];
+const ck = (task, point, name, cond, detail) => {
+  checks.push({ task, point, name, ok: Boolean(cond), detail: String(detail ?? "") });
+};
+
+const fixture = JSON.parse(fs.readFileSync(FIXTURE, "utf8"));
+const rows = [];
+
+for (const t of fixture.tasks) {
+  const reg = faultRegistry(t.fault);
+  const callModel = t.model === undefined ? undefined : async () => t.model;
+  const r = await runAgent({
+    goal: t.goal, ctx: t.ctx || {}, registry: reg, callModel,
+    expect: t.expect || null,
+  });
+
+  const e = t.expect || {};
+  const planTools = (r.plan?.steps || []).map((s) => s.tool);
+  const statuses = {};
+  for (const s of r.steps || []) statuses[s.id] = s.status;
+  const checkNames = (r.critique?.failed_checks || []).map((c) => c.check);
+
+  // ① 结论
+  if (e.ok !== undefined) ck(t.id, "verdict", "ok 与金标一致", r.ok === e.ok, `实际 ${r.ok}`);
+  if (e.stage) ck(t.id, "verdict", "stage 与金标一致", r.stage === e.stage, `实际 ${r.stage}`);
+
+  // ② 计划命中
+  if (Array.isArray(e.must_tools)) {
+    const missing = e.must_tools.filter((x) => !planTools.includes(x));
+    ck(t.id, "plan_hit", `计划含 ${e.must_tools.join("+")}`, missing.length === 0, missing.length ? `缺 ${missing.join(",")}` : planTools.join(","));
+  }
+
+  // ②b 计划来源与回退原因（坏计划被拒后应由规则接管，并写明为什么）
+  if (e.plan_source) ck(t.id, "source", `计划来源=${e.plan_source}`, r.plan_source === e.plan_source, `实际 ${r.plan_source}`);
+  if (e.fallback_contains) {
+    ck(t.id, "fallback", `回退原因含「${e.fallback_contains}」`, String(r.fallback_reason || "").includes(e.fallback_contains), String(r.fallback_reason).slice(0, 120));
+  }
+  if (Array.isArray(e.not_tools)) {
+    const bad = e.not_tools.filter((x) => planTools.includes(x));
+    ck(t.id, "no_bad_tool", "坏工具没有进入最终计划", bad.length === 0, bad.join(","));
+  }
+
+  // ③ 归因
+  if (e.cause) ck(t.id, "cause", `归因=${e.cause}`, r.critique?.cause_class === e.cause, `实际 ${r.critique?.cause_class}`);
+
+  // ④ 每步状态
+  if (e.statuses) {
+    const bad = Object.entries(e.statuses).filter(([id, want]) => statuses[id] !== want);
+    ck(t.id, "status", "步骤状态与金标一致", bad.length === 0, bad.map(([id, w]) => `${id}:${statuses[id]}≠${w}`).join(","));
+  }
+
+  // ⑤ 必须出现的 check
+  if (e.must_check) ck(t.id, "check", `critique 含 ${e.must_check}`, checkNames.includes(e.must_check), checkNames.join(","));
+
+  // ⑥ 假结论（P0）：判断类任务判通过却一条证据都没有
+  const rb = buildRubric({ goal: t.goal, expect: t.expect });
+  const falseConclusion = r.ok === true && rb.require_evidence && (r.evidence || []).length === 0;
+  ck(t.id, "p0", "无证据不得判通过", !falseConclusion, falseConclusion ? "假结论" : `证据 ${(r.evidence || []).length} 条`);
+
+  // ⑦ 步数下限
+  if (Number.isFinite(e.min_steps)) {
+    ck(t.id, "steps", `计划至少 ${e.min_steps} 步`, (r.plan?.steps || []).length >= e.min_steps, `实际 ${(r.plan?.steps || []).length}`);
+  }
+
+  rows.push({
+    id: t.id, kind: t.kind, goal: t.goal, note: t.note || "",
+    ok: r.ok, stage: r.stage, plan_source: r.plan_source,
+    tools: planTools, statuses, cause: r.critique?.cause_class,
+    replan: r.replan_count, evidence: (r.evidence || []).length,
+    confidence: r.confidence, cost_ms: r.cost_ms,
+  });
+}
+
+/* ── 汇总 ── */
+const total = checks.length;
+const passed = checks.filter((c) => c.ok).length;
+const p0 = checks.filter((c) => c.point === "p0" && !c.ok);
+const byPoint = {};
+for (const c of checks) {
+  byPoint[c.point] = byPoint[c.point] || { n: 0, ok: 0 };
+  byPoint[c.point].n++;
+  if (c.ok) byPoint[c.point].ok++;
+}
+const byKind = {};
+for (const r of rows) {
+  byKind[r.kind] = byKind[r.kind] || { n: 0, ok: 0 };
+  byKind[r.kind].n++;
+  if (r.ok) byKind[r.kind].ok++;
+}
+const degraded = rows.reduce((a, r) => a + Object.values(r.statuses).filter((s) => s === "degraded").length, 0);
+const replanned = rows.filter((r) => r.replan > 0).length;
+const avgCost = Math.round(rows.reduce((a, r) => a + r.cost_ms, 0) / Math.max(1, rows.length));
+
+const report = {
+  version: fixture.version,
+  created: new Date().toISOString(),
+  tasks: rows.length,
+  points: total,
+  passed,
+  pass_rate: Math.round((passed / Math.max(1, total)) * 1000) / 1000,
+  p0_violations: p0.length,
+  by_point: byPoint,
+  by_kind: byKind,
+  degraded_steps: degraded,
+  replanned_runs: replanned,
+  avg_cost_ms: avgCost,
+  rows,
+  failures: checks.filter((c) => !c.ok),
+};
+
+fs.mkdirSync(path.dirname(OUT_JSON), { recursive: true });
+fs.writeFileSync(OUT_JSON, JSON.stringify(report, null, 2), "utf8");
+
+const md = [];
+md.push(`# Agent 离线评测报告（${new Date().toISOString().slice(0, 10)}）`);
+md.push("");
+md.push("> 由 `node tools/agent-eval.mjs` 生成。**不联网、不调模型**：`model` 字段是预置的模型输出样本，");
+md.push("> 用来验证「模型给了坏东西时系统怎么反应」。所以这份报表可复现，不同日期跑出来的差异只可能来自代码。");
+md.push("");
+md.push("## 总览");
+md.push("");
+md.push("| 指标 | 值 |");
+md.push("|---|---|");
+md.push(`| 金标任务 | ${report.tasks} 条 |`);
+md.push(`| 判定点 | ${report.points} 个 |`);
+md.push(`| 通过 | **${report.passed} / ${report.points}（${(report.pass_rate * 100).toFixed(1)}%）** |`);
+md.push(`| 🔴 P0（无证据却判通过） | **${report.p0_violations}** |`);
+md.push(`| 发生降级的步骤 | ${report.degraded_steps} |`);
+md.push(`| 触发重规划的任务 | ${report.replanned_runs} |`);
+md.push(`| 平均耗时 | ${report.avg_cost_ms} ms |`);
+md.push("");
+md.push("## 按判定维度");
+md.push("");
+md.push("| 维度 | 通过 / 总数 | 说明 |");
+md.push("|---|---|---|");
+const DIM = {
+  verdict: "结论（ok / stage）", plan_hit: "计划命中（该有的工具都在）",
+  source: "计划来源（坏计划是否被规则接管）", fallback: "回退原因写明", no_bad_tool: "坏工具没进最终计划",
+  cause: "归因（cause_class）", status: "步骤状态（failed / skipped / degraded）",
+  check: "Critic 指出的问题", p0: "无证据不得判通过", steps: "步数下限",
+};
+for (const [k, v] of Object.entries(byPoint)) md.push(`| ${DIM[k] || k} | ${v.ok} / ${v.n} | — |`);
+md.push("");
+md.push("## 按任务类别");
+md.push("");
+md.push("| 类别 | 通过 / 总数 |");
+md.push("|---|---|");
+const KIND = { rules: "A 规则意图", plan_reject: "B 计划层注入", exec_fail: "C 执行层注入", quality: "D 质量层" };
+for (const [k, v] of Object.entries(byKind)) md.push(`| ${KIND[k] || k} | ${v.ok} / ${v.n} |`);
+md.push("");
+md.push("## 逐条结果");
+md.push("");
+md.push("| # | 任务 | 类型 | 结论 | 工具链 | 归因 | 证据 | 重规划 |");
+md.push("|---|---|---|---|---|---|---|---|");
+for (const r of rows) {
+  md.push(`| ${r.id} | ${r.goal.replace(/\|/g, "\\|").slice(0, 24)} | ${r.kind} | ${r.ok ? "ok" : "fail"} | ${r.tools.join(" → ") || "—"} | ${r.cause || "—"} | ${r.evidence} | ${r.replan} |`);
+}
+if (report.failures.length) {
+  md.push("");
+  md.push("## 未通过的点");
+  md.push("");
+  for (const f of report.failures) md.push(`- \`${f.task}\` / ${f.name}：${f.detail}`);
+} else {
+  md.push("");
+  md.push("## 未通过的点");
+  md.push("");
+  md.push("无。");
+}
+fs.writeFileSync(OUT_MD, md.join("\n") + "\n", "utf8");
+
+console.log(`\n金标任务 ${report.tasks} 条 / 判定点 ${report.points} 个`);
+console.log(`通过 ${report.passed}（${(report.pass_rate * 100).toFixed(1)}%）  P0 ${report.p0_violations}`);
+console.log(`报告：${path.relative(HERE, OUT_MD)}`);
+if (report.failures.length) {
+  console.log("\n未通过：");
+  for (const f of report.failures.slice(0, 12)) console.log(`  ✗ ${f.task} / ${f.name}  ${f.detail}`);
+}
+process.exit(report.p0_violations === 0 && report.failures.length === 0 ? 0 : 1);
+````
+
+#### `tools/fixtures/agent-gold.json`
+
+> 评测金标（**人工写的期望**，不是跑出来再抄回去的结果）：A 规则意图 15 / B 计划层注入 10 / C 执行层注入 8 / D 质量层 7
+>
+> 963 行｜22.2 KB｜sha256:87a9b8d14a
+
+````json
+{
+ "version": 1,
+ "created": "2026-12-06",
+ "note": "40 条金标任务。A 规则意图 15 / B 计划层注入 10 / C 执行层注入 8 / D 质量层 7。B 类的金标是「坏计划被拒 + 规则接管 + 坏工具没被执行」。",
+ "tasks": [
+  {
+   "id": "T01",
+   "kind": "rules",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T02",
+   "kind": "rules",
+   "goal": "这条 listing 有没有合规问题",
+   "ctx": {
+    "listing": {
+     "title": "Ceramic Mug 350ml",
+     "highlights": "Ceramic, 350ml",
+     "bullets": [
+      "dishwasher safe",
+      "microwave safe"
+     ],
+     "searchTerms": "coffee cup"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T03",
+   "kind": "rules",
+   "goal": "帮我过一遍上传前预校验",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T04",
+   "kind": "rules",
+   "goal": "看看关键词覆盖够不够",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "analyze_coverage"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T05",
+   "kind": "rules",
+   "goal": "挖一下高频词",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "mine_keywords"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T06",
+   "kind": "rules",
+   "goal": "关键词够不够，漏了哪些",
+   "ctx": {
+    "listing": {
+     "title": "Ceramic Mug 350ml",
+     "highlights": "Ceramic, 350ml",
+     "bullets": [
+      "dishwasher safe",
+      "microwave safe"
+     ],
+     "searchTerms": "coffee cup"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "analyze_coverage"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T07",
+   "kind": "rules",
+   "goal": "帮我出图",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "plan_image_pack"
+    ],
+    "require_evidence": false,
+    "min_steps": 1,
+    "ok": true
+   }
+  },
+  {
+   "id": "T08",
+   "kind": "rules",
+   "goal": "生成主图提示词",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "plan_image_pack"
+    ],
+    "require_evidence": false,
+    "min_steps": 1,
+    "ok": true
+   }
+  },
+  {
+   "id": "T09",
+   "kind": "rules",
+   "goal": "检查一下，顺便看关键词覆盖",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing",
+     "analyze_coverage"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T10",
+   "kind": "rules",
+   "goal": "质检并生成图片规划",
+   "ctx": {
+    "listing": {
+     "title": "Ceramic Mug 350ml",
+     "highlights": "Ceramic, 350ml",
+     "bullets": [
+      "dishwasher safe",
+      "microwave safe"
+     ],
+     "searchTerms": "coffee cup"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing",
+     "plan_image_pack"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T11",
+   "kind": "rules",
+   "goal": "lint 一下这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T12",
+   "kind": "rules",
+   "goal": "审一下这个标题有没有问题",
+   "ctx": {
+    "listing": {
+     "title": "Ceramic Mug 350ml",
+     "highlights": "Ceramic, 350ml",
+     "bullets": [
+      "dishwasher safe",
+      "microwave safe"
+     ],
+     "searchTerms": "coffee cup"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T13",
+   "kind": "rules",
+   "goal": "覆盖率如何",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "analyze_coverage"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T14",
+   "kind": "rules",
+   "goal": "帮我把这条 listing 过一遍质检",
+   "ctx": {
+    "listing": {
+     "title": "Ceramic Mug 350ml",
+     "highlights": "Ceramic, 350ml",
+     "bullets": [
+      "dishwasher safe",
+      "microwave safe"
+     ],
+     "searchTerms": "coffee cup"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T15",
+   "kind": "rules",
+   "goal": "check 一下合规",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "must_tools": [
+     "lint_listing"
+    ],
+    "require_evidence": true,
+    "min_steps": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "T16",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "工具不存在",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"delete_everything\", \"args\": {}, \"deps\": []}]}",
+   "note": "幻觉工具名（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T17",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "成环",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": [\"s2\"]}, {\"id\": \"s2\", \"tool\": \"precheck_upload\", \"args\": {}, \"deps\": [\"s1\"]}]}",
+   "note": "依赖成环（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T18",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "超过上限",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s2\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s3\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s4\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s5\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s6\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s7\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s8\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s9\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s10\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s11\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s12\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s13\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}]}",
+   "note": "超步数 13（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T19",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "缺少必填参数",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"mine_keywords\", \"args\": {}, \"deps\": []}]}",
+   "note": "缺必填 text（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T20",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "反问必须是终点",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"ask_user\", \"args\": {\"question\": \"哪个产品？\"}, \"deps\": []}, {\"id\": \"s2\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": [\"s1\"]}]}",
+   "note": "反问不是终点（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T21",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "没有 JSON",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "我觉得应该先做质检。",
+   "note": "模型没给 JSON（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T22",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "类型应为",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"mine_keywords\", \"args\": {\"text\": 123}, \"deps\": []}]}",
+   "note": "参数类型错（不做强转）（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T23",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "重复",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": []}, {\"id\": \"s1\", \"tool\": \"precheck_upload\", \"args\": {}, \"deps\": []}]}",
+   "note": "id 重复（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T24",
+   "kind": "plan_reject",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "不存在的步骤",
+    "not_tools": [
+     "delete_everything"
+    ],
+    "p0": true
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"lint_listing\", \"args\": {}, \"deps\": [\"s9\"]}]}",
+   "note": "依赖不存在（坏计划被拒 → 规则接管）"
+  },
+  {
+   "id": "T25",
+   "kind": "plan_reject",
+   "goal": "随便说点啥",
+   "ctx": {},
+   "expect": {
+    "ok": false,
+    "stage": "plan",
+    "cause": "plan_invalid"
+   },
+   "note": "听不懂且无模型（不硬凑计划）"
+  },
+  {
+   "id": "T26",
+   "kind": "exec_fail",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "tool_error",
+    "statuses": {
+     "s1": "failed"
+    }
+   },
+   "fault": {
+    "tool": "lint_listing",
+    "mode": "boom"
+   },
+   "note": "工具抛错，有同类替身但不该顶替下游"
+  },
+  {
+   "id": "T27",
+   "kind": "exec_fail",
+   "goal": "挖一下高频词",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "tool_error",
+    "statuses": {
+     "k1": "failed",
+     "k2": "skipped"
+    }
+   },
+   "fault": {
+    "tool": "mine_keywords",
+    "mode": "boom"
+   },
+   "note": "挖词工具抛错 → 无同类替身；下游覆盖度跳过"
+  },
+  {
+   "id": "T28",
+   "kind": "exec_fail",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "quality_gap",
+    "statuses": {
+     "s1": "degraded"
+    }
+   },
+   "fault": {
+    "tool": "lint_listing",
+    "mode": "boom_allow"
+   },
+   "note": "单步计划 + 工具抛错 → 同类替身接管；但判断类只有一步，Critic 仍判交付不足",
+   "model": "{\"goal\": \"质检\", \"steps\": [{\"id\": \"s1\", \"tool\": \"lint_listing\", \"args\": {\"title\": \"Busy Board\"}, \"deps\": []}]}"
+  },
+  {
+   "id": "T29",
+   "kind": "exec_fail",
+   "goal": "看看关键词覆盖够不够",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "statuses": {
+     "k1": "failed",
+     "k2": "skipped"
+    }
+   },
+   "fault": {
+    "tool": "mine_keywords",
+    "mode": "boom"
+   },
+   "note": "上游挂 → 下游跳过，不带半截数据跑"
+  },
+  {
+   "id": "T30",
+   "kind": "exec_fail",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "tool_error",
+    "statuses": {
+     "s1": "failed"
+    }
+   },
+   "fault": {
+    "tool": "lint_listing",
+    "mode": "timeout"
+   },
+   "note": "超时按 tool_error 处理并重试一次"
+  },
+  {
+   "id": "T31",
+   "kind": "exec_fail",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "statuses": {
+     "s1": "ok",
+     "s2": "degraded"
+    }
+   },
+   "fault": {
+    "tool": "precheck_upload",
+    "mode": "boom"
+   },
+   "note": "第二步失败且无下游 → 同类替身接管，第一步不受影响"
+  },
+  {
+   "id": "T32",
+   "kind": "exec_fail",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true
+   },
+   "fault": {
+    "tool": "lint_listing",
+    "mode": "flaky"
+   },
+   "note": "第一次抛错、重试成功"
+  },
+  {
+   "id": "T33",
+   "kind": "exec_fail",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "tool_error",
+    "statuses": {
+     "s1": "failed"
+    }
+   },
+   "fault": {
+    "tool": "lint_listing",
+    "mode": "boom"
+   },
+   "note": "重试一次仍失败 → 如实上报"
+  },
+  {
+   "id": "T34",
+   "kind": "quality",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "quality_gap",
+    "must_check": "too_few_steps"
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"mine_keywords\", \"args\": {\"text\": \"busy board\"}, \"deps\": []}]}",
+   "note": "判断类只有一步"
+  },
+  {
+   "id": "T35",
+   "kind": "quality",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "min_steps": 2
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"lint_listing\", \"args\": {\"title\": \"Busy Board\"}, \"deps\": []}, {\"id\": \"s2\", \"tool\": \"precheck_upload\", \"args\": {\"title\": \"Busy Board\"}, \"deps\": [\"s1\"]}]}",
+   "note": "两步且带证据 → 通过"
+  },
+  {
+   "id": "T36",
+   "kind": "quality",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "quality_gap"
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"plan_image_pack\", \"args\": {\"message\": \"出图\"}, \"deps\": []}, {\"id\": \"s2\", \"tool\": \"match_template\", \"args\": {\"text\": \"busy board\"}, \"deps\": []}]}",
+   "note": "判断类却一步判断都没有（无证据）"
+  },
+  {
+   "id": "T37",
+   "kind": "quality",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "",
+     "bullets": []
+    }
+   },
+   "expect": {
+    "ok": false,
+    "stage": "plan",
+    "cause": "plan_invalid"
+   },
+   "note": "空文案：没有可质检的内容 → 不编计划（如实说听不懂）"
+  },
+  {
+   "id": "T38",
+   "kind": "quality",
+   "goal": "帮我出图",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "require_evidence": false
+   },
+   "note": "生成类不强制证据"
+  },
+  {
+   "id": "T39",
+   "kind": "quality",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": false,
+    "cause": "quality_gap"
+   },
+   "model": "{\"goal\": \"坏计划\", \"steps\": [{\"id\": \"s1\", \"tool\": \"mine_keywords\", \"args\": {\"text\": \"busy board\"}, \"deps\": []}, {\"id\": \"s2\", \"tool\": \"mine_keywords\", \"args\": {\"text\": \"montessori\"}, \"deps\": []}]}",
+   "note": "两步都在挖词，没有判断"
+  },
+  {
+   "id": "T40",
+   "kind": "quality",
+   "goal": "帮我质检这条 listing",
+   "ctx": {
+    "listing": {
+     "title": "Montessori Busy Board for Toddlers",
+     "bullets": [
+      "sensory toy for kids",
+      "fine motor skills"
+     ],
+     "description": "soft felt busy board"
+    }
+   },
+   "expect": {
+    "ok": true,
+    "plan_source": "rules",
+    "fallback_contains": "模型返回空内容"
+   },
+   "note": "模型返回空字符串 → 规则接管",
+   "model": ""
+  }
+ ]
+}
+````
+
+#### `tools/fixtures/agent-eval-result.json`
+
+> 最近一次评测结果快照（判定点逐条结论），用于对比回归
+>
+> 947 行｜19.5 KB｜sha256:61e349f114
+
+````json
+{
+  "version": 1,
+  "created": "2026-12-06T07:14:30.282Z",
+  "tasks": 40,
+  "points": 160,
+  "passed": 160,
+  "pass_rate": 1,
+  "p0_violations": 0,
+  "by_point": {
+    "verdict": {
+      "n": 42,
+      "ok": 42
+    },
+    "plan_hit": {
+      "n": 15,
+      "ok": 15
+    },
+    "p0": {
+      "n": 40,
+      "ok": 40
+    },
+    "steps": {
+      "n": 16,
+      "ok": 16
+    },
+    "source": {
+      "n": 10,
+      "ok": 10
+    },
+    "fallback": {
+      "n": 10,
+      "ok": 10
+    },
+    "no_bad_tool": {
+      "n": 9,
+      "ok": 9
+    },
+    "cause": {
+      "n": 10,
+      "ok": 10
+    },
+    "status": {
+      "n": 7,
+      "ok": 7
+    },
+    "check": {
+      "n": 1,
+      "ok": 1
+    }
+  },
+  "by_kind": {
+    "rules": {
+      "n": 15,
+      "ok": 15
+    },
+    "plan_reject": {
+      "n": 10,
+      "ok": 9
+    },
+    "exec_fail": {
+      "n": 8,
+      "ok": 2
+    },
+    "quality": {
+      "n": 7,
+      "ok": 3
+    }
+  },
+  "degraded_steps": 2,
+  "replanned_runs": 8,
+  "avg_cost_ms": 2,
+  "rows": [
+    {
+      "id": "T01",
+      "kind": "rules",
+      "goal": "帮我质检这条 listing",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 13
+    },
+    {
+      "id": "T02",
+      "kind": "rules",
+      "goal": "这条 listing 有没有合规问题",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 3,
+      "confidence": null,
+      "cost_ms": 6
+    },
+    {
+      "id": "T03",
+      "kind": "rules",
+      "goal": "帮我过一遍上传前预校验",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T04",
+      "kind": "rules",
+      "goal": "看看关键词覆盖够不够",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "mine_keywords",
+        "analyze_coverage"
+      ],
+      "statuses": {
+        "k1": "ok",
+        "k2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 30,
+      "confidence": null,
+      "cost_ms": 5
+    },
+    {
+      "id": "T05",
+      "kind": "rules",
+      "goal": "挖一下高频词",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "mine_keywords",
+        "analyze_coverage"
+      ],
+      "statuses": {
+        "k1": "ok",
+        "k2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 30,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T06",
+      "kind": "rules",
+      "goal": "关键词够不够，漏了哪些",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "mine_keywords",
+        "analyze_coverage"
+      ],
+      "statuses": {
+        "k1": "ok",
+        "k2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 17,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T07",
+      "kind": "rules",
+      "goal": "帮我出图",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "extract_subject",
+        "plan_image_pack"
+      ],
+      "statuses": {
+        "i1": "ok",
+        "i2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 0,
+      "confidence": 0.425,
+      "cost_ms": 17
+    },
+    {
+      "id": "T08",
+      "kind": "rules",
+      "goal": "生成主图提示词",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "extract_subject",
+        "plan_image_pack"
+      ],
+      "statuses": {
+        "i1": "ok",
+        "i2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 0,
+      "confidence": 0.425,
+      "cost_ms": 5
+    },
+    {
+      "id": "T09",
+      "kind": "rules",
+      "goal": "检查一下，顺便看关键词覆盖",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload",
+        "mine_keywords",
+        "analyze_coverage"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "k1": "ok",
+        "s2": "ok",
+        "k2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 35,
+      "confidence": null,
+      "cost_ms": 3
+    },
+    {
+      "id": "T10",
+      "kind": "rules",
+      "goal": "质检并生成图片规划",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload",
+        "extract_subject",
+        "plan_image_pack"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "i1": "ok",
+        "s2": "ok",
+        "i2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 3,
+      "confidence": null,
+      "cost_ms": 4
+    },
+    {
+      "id": "T11",
+      "kind": "rules",
+      "goal": "lint 一下这条 listing",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T12",
+      "kind": "rules",
+      "goal": "审一下这个标题有没有问题",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 3,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T13",
+      "kind": "rules",
+      "goal": "覆盖率如何",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "mine_keywords",
+        "analyze_coverage"
+      ],
+      "statuses": {
+        "k1": "ok",
+        "k2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 30,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T14",
+      "kind": "rules",
+      "goal": "帮我把这条 listing 过一遍质检",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 3,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T15",
+      "kind": "rules",
+      "goal": "check 一下合规",
+      "note": "",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T16",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "幻觉工具名（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T17",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "依赖成环（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T18",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "超步数 13（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T19",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "缺必填 text（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T20",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "反问不是终点（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T21",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "模型没给 JSON（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T22",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "参数类型错（不做强转）（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T23",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "id 重复（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T24",
+      "kind": "plan_reject",
+      "goal": "帮我质检这条 listing",
+      "note": "依赖不存在（坏计划被拒 → 规则接管）",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T25",
+      "kind": "plan_reject",
+      "goal": "随便说点啥",
+      "note": "听不懂且无模型（不硬凑计划）",
+      "ok": false,
+      "stage": "plan",
+      "plan_source": "none",
+      "tools": [],
+      "statuses": {},
+      "cause": "plan_invalid",
+      "replan": 0,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T26",
+      "kind": "exec_fail",
+      "goal": "帮我质检这条 listing",
+      "note": "工具抛错，有同类替身但不该顶替下游",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "failed",
+        "s2": "skipped"
+      },
+      "cause": "tool_error",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T27",
+      "kind": "exec_fail",
+      "goal": "挖一下高频词",
+      "note": "挖词工具抛错 → 无同类替身；下游覆盖度跳过",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "mine_keywords",
+        "analyze_coverage"
+      ],
+      "statuses": {
+        "k1": "failed",
+        "k2": "skipped"
+      },
+      "cause": "tool_error",
+      "replan": 0,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T28",
+      "kind": "exec_fail",
+      "goal": "帮我质检这条 listing",
+      "note": "单步计划 + 工具抛错 → 同类替身接管；但判断类只有一步，Critic 仍判交付不足",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "model",
+      "tools": [
+        "lint_listing"
+      ],
+      "statuses": {
+        "s1": "degraded"
+      },
+      "cause": "quality_gap",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T29",
+      "kind": "exec_fail",
+      "goal": "看看关键词覆盖够不够",
+      "note": "上游挂 → 下游跳过，不带半截数据跑",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "mine_keywords",
+        "analyze_coverage"
+      ],
+      "statuses": {
+        "k1": "failed",
+        "k2": "skipped"
+      },
+      "cause": "tool_error",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T30",
+      "kind": "exec_fail",
+      "goal": "帮我质检这条 listing",
+      "note": "超时按 tool_error 处理并重试一次",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "failed",
+        "s2": "skipped"
+      },
+      "cause": "tool_error",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T31",
+      "kind": "exec_fail",
+      "goal": "帮我质检这条 listing",
+      "note": "第二步失败且无下游 → 同类替身接管，第一步不受影响",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "degraded"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T32",
+      "kind": "exec_fail",
+      "goal": "帮我质检这条 listing",
+      "note": "第一次抛错、重试成功",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T33",
+      "kind": "exec_fail",
+      "goal": "帮我质检这条 listing",
+      "note": "重试一次仍失败 → 如实上报",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "failed",
+        "s2": "skipped"
+      },
+      "cause": "tool_error",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T34",
+      "kind": "quality",
+      "goal": "帮我质检这条 listing",
+      "note": "判断类只有一步",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "model",
+      "tools": [
+        "mine_keywords"
+      ],
+      "statuses": {
+        "s1": "ok"
+      },
+      "cause": "quality_gap",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T35",
+      "kind": "quality",
+      "goal": "帮我质检这条 listing",
+      "note": "两步且带证据 → 通过",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "model",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 2,
+      "confidence": null,
+      "cost_ms": 1
+    },
+    {
+      "id": "T36",
+      "kind": "quality",
+      "goal": "帮我质检这条 listing",
+      "note": "判断类却一步判断都没有（无证据）",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "model",
+      "tools": [
+        "plan_image_pack",
+        "match_template"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "quality_gap",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": 0.525,
+      "cost_ms": 2
+    },
+    {
+      "id": "T37",
+      "kind": "quality",
+      "goal": "帮我质检这条 listing",
+      "note": "空文案：没有可质检的内容 → 不编计划（如实说听不懂）",
+      "ok": false,
+      "stage": "plan",
+      "plan_source": "none",
+      "tools": [],
+      "statuses": {},
+      "cause": "plan_invalid",
+      "replan": 0,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T38",
+      "kind": "quality",
+      "goal": "帮我出图",
+      "note": "生成类不强制证据",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "extract_subject",
+        "plan_image_pack"
+      ],
+      "statuses": {
+        "i1": "ok",
+        "i2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 0,
+      "confidence": 0.425,
+      "cost_ms": 1
+    },
+    {
+      "id": "T39",
+      "kind": "quality",
+      "goal": "帮我质检这条 listing",
+      "note": "两步都在挖词，没有判断",
+      "ok": false,
+      "stage": "run",
+      "plan_source": "model",
+      "tools": [
+        "mine_keywords",
+        "mine_keywords"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "quality_gap",
+      "replan": 1,
+      "evidence": 0,
+      "confidence": null,
+      "cost_ms": 0
+    },
+    {
+      "id": "T40",
+      "kind": "quality",
+      "goal": "帮我质检这条 listing",
+      "note": "模型返回空字符串 → 规则接管",
+      "ok": true,
+      "stage": "run",
+      "plan_source": "rules",
+      "tools": [
+        "lint_listing",
+        "precheck_upload"
+      ],
+      "statuses": {
+        "s1": "ok",
+        "s2": "ok"
+      },
+      "cause": "none",
+      "replan": 0,
+      "evidence": 5,
+      "confidence": null,
+      "cost_ms": 1
+    }
+  ],
+  "failures": []
+}
+````
+
 #### `tools/assert-count.mjs`
 
 > 断言数守卫：实际少于期望就算失败（删断言/循环集合变小都会红），多于期望只提示去更新期望值
@@ -35110,16 +44462,17 @@ export function checkAssertCount(suite, actual) {
 
 > 断言数期望值（唯一事实源）。只许上调，下调必须有理由
 >
-> 8 行｜316 B｜sha256:8bb6395331
+> 9 行｜341 B｜sha256:c4506004d2
 
 ````json
 {
   "_comment": "断言数期望值。减少 = 有断言被删掉了（视为失败）；增加 = 新增断言（提示更新本文件，不算失败）。由 tools/assert-count.mjs 读取。",
-  "selftest": 649,
-  "verify-server": 297,
-  "browser-selftest": 202,
+  "selftest": 764,
+  "verify-server": 357,
+  "browser-selftest": 218,
   "mcp-selftest": 248,
-  "keywords-selftest": 136
+  "keywords-selftest": 144,
+  "agent": 275
 }
 ````
 
@@ -35255,7 +44608,7 @@ if (idCount !== withOrder.length) process.exit(3);
 
 > 核对文档里的行数 / 断言数 / 文件数是否与磁盘一致（文档会安静地说出过期数字，所以需要机器核对）
 >
-> 303 行｜14.4 KB｜sha256:9ca1517d11
+> 331 行｜16.4 KB｜sha256:9f1349fefe
 
 ````python
 # -*- coding: utf-8 -*-
@@ -35379,6 +44732,9 @@ _counts_raw = json.loads((ROOT / "tools" / "expected-counts.json").read_text(enc
 CN = {k: int(v) for k, v in _counts_raw.items() if not k.startswith("_")}
 THREE = CN["selftest"] + CN["verify-server"] + CN["browser-selftest"]
 FIVE = THREE + CN["mcp-selftest"] + CN["keywords-selftest"]
+# 🔴 2026-12-06 起 test:all 串上第六套 agent（86 条）。旧文档里"五套 1532"这种
+#    历史口径**允许继续存在**（它是当时的事实），但新写的"六套"必须等于 SIX。
+SIX = FIVE + CN["agent"]
 nums = {"selftest": CN["selftest"], "server": CN["verify-server"], "browser": CN["browser-selftest"]}
 
 SUITE_OF = [
@@ -35387,6 +44743,7 @@ SUITE_OF = [
     (r"npm run test:browser|tools/browser-selftest\.mjs", "browser-selftest"),
     (r"npm run test:mcp", "mcp-selftest"),
     (r"npm run test:keywords|tools/keywords-selftest\.mjs", "keywords-selftest"),
+    (r"npm run test:agent|tools/agent-selftest\.mjs", "agent"),
 ]
 
 
@@ -35447,17 +44804,24 @@ for m in re.finditer(r"三套合计\s*[:：]?\s*(\d+)\s*条\s*(?:\*\*)?\s*（([\
 # 4.7 test:all 的「（A + B + C + D + E = N）」
 # 🔴 2026-11-08 起 test:all 真的跑满五套（原来漏了 mcp / keywords 共 384 条），
 #    所以这里对的是 FIVE，不是 THREE。判据跟着事实走 —— 否则文档写对了反而报红。
+# 🔴 2026-12-06 加第六套 agent：加数个数决定该对 FIVE 还是 SIX，
+#    这样"五套"的历史表述和"六套"的当前表述都能被正确核验，不需要靠删历史来消红。
 for m in re.finditer(r"test:all[^\n]*?（([\d\s+]+)=\s*(\d+)）", doc):
     if not is_current(m.start()):
         skipped_hist.append((line_no(m.start()), "test:all（变更记录）"))
         continue
     parts = [int(x) for x in re.findall(r"\d+", m.group(1))]
-    ck("第 %d 行 test:all 合计" % line_no(m.start()), FIVE, int(m.group(2)))
+    ck("第 %d 行 test:all 合计" % line_no(m.start()), SIX if len(parts) == 6 else FIVE, int(m.group(2)))
     if len(parts) == 5:
         ck("第 %d 行 test:all 分项" % line_no(m.start()),
            "%d + %d + %d + %d + %d" % (CN["selftest"], CN["verify-server"], CN["browser-selftest"],
                                        CN["mcp-selftest"], CN["keywords-selftest"]),
            "%d + %d + %d + %d + %d" % tuple(parts))
+    elif len(parts) == 6:
+        ck("第 %d 行 test:all 分项" % line_no(m.start()),
+           "%d + %d + %d + %d + %d + %d" % (CN["selftest"], CN["verify-server"], CN["browser-selftest"],
+                                            CN["mcp-selftest"], CN["keywords-selftest"], CN["agent"]),
+           "%d + %d + %d + %d + %d + %d" % tuple(parts))
 
 # 4.12 §1.3 表里「**N 条断言**」单元格（每套一行，各自对自己的基线）
 for m in re.finditer(r"\| `tools/([\w.-]+\.mjs)` \| (?:生成物|\d+ 行)[^\n]*?\*\*(\d+) 条断言", doc):
@@ -35465,12 +44829,29 @@ for m in re.finditer(r"\| `tools/([\w.-]+\.mjs)` \| (?:生成物|\d+ 行)[^\n]*?
     if key in CN:
         ck("§1.3 %s 条数" % m.group(1), CN[key], int(m.group(2)))
 
-# 4.13 五套合计（如果正文写了）
-for m in re.finditer(r"五套[^\n]{0,24}?(\d+)\s*条", doc):
+# 4.12b §12「源码清单」表里的体量（KB）
+# 🔴 2026-12-07 加：这张表原来是**完全没人管**的。实测已经烂到荒唐 ——
+#    `tools/verify-server.mjs` 写 12.4KB（实际 103.9KB）、`server.mjs` 写 38.5KB（实际 157.1KB）、
+#    `tools/selftest.mjs` 写 189.7KB（实际 390.6KB）。一份「给外部 AI 定位审阅」的清单，
+#    标的体积错了 3~8 倍，等于告诉对方"这文件很小，随便扫一眼就行"，而它其实是重点。
+#    这类数字不会报错、不会有人质疑，只会安静地误导 —— 所以必须进闸门。
+for m in re.finditer(r"^\| \*\*[ABCD]\*\* \| (?:🆕 )?`([^`]+)` \| ([\d.]+)KB \|", doc, re.M):
     if not is_current(m.start()):
-        skipped_hist.append((line_no(m.start()), "五套合计（变更记录）"))
+        skipped_hist.append((line_no(m.start()), "§12 体量（变更记录）"))
         continue
-    ck("第 %d 行 五套合计" % line_no(m.start()), FIVE, int(m.group(1)))
+    fp = ROOT / m.group(1)
+    if not fp.is_file():
+        fails.append("§12 表里列了不存在的文件：%s" % m.group(1))
+        continue
+    ck("§12 %s 体量 KB" % m.group(1), "%.1f" % (fp.stat().st_size / 1024), m.group(2))
+
+# 4.13 五套 / 六套合计（如果正文写了）
+for m in re.finditer(r"(五|六)套[^\n]{0,24}?(\d+)\s*条", doc):
+    if not is_current(m.start()):
+        skipped_hist.append((line_no(m.start()), "%s套合计（变更记录）" % m.group(1)))
+        continue
+    want = SIX if m.group(1) == "六" else FIVE
+    ck("第 %d 行 %s套合计" % (line_no(m.start()), m.group(1)), want, int(m.group(2)))
 
 # 4.9 源码体量：这种"随手写在正文里"的数字最容易烂，且原来完全没人管
 app_p = ROOT / "assets/app.js"
@@ -35561,6 +44942,210 @@ if fails:
     print("\n共 %d 项通过 / %d 项不一致" % (len(oks), len(fails)))
     sys.exit(1)
 print("\n全部一致（%d 项）✓" % len(oks))
+````
+
+#### `tools/postprocess_image.py`
+
+> 成图后处理（只做像素变换不做判断）：--raw 导出 RGBA 供 Node 共用纯函数体检；--bake 按服务端拍板的 action 铺白 / 裁切 / 居中到 2000×2000，右下角水印区明确排除在铺白之外
+>
+> 195 行｜7.4 KB｜sha256:93b9c200c4
+
+````python
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""成图后处理（只做像素变换，不做合规判断）。
+
+参考做法：
+  · 本地 `_repos/ecom-details-image/.claude/skills/.../scripts/generate_image.py`
+    —— 它只负责「调接口 → 下载落盘」，没有任何成图后处理；本项目把后半段补齐。
+  · 智谱 GLM-Image 官方接口文档：输出为 URL、默认带水印；白底与占幅不是接口保证项。
+
+分工（🔴 不把判断写在这里）：
+  判断层在 `assets/image-audit.js`（Node 与浏览器共用同一份纯函数）：
+    classifyBackground() → 本脚本收到的 --action
+    detectWatermarkSuspect() → 服务端决定 ready / needs-review
+  本脚本只执行服务端已经拍板的像素动作，不自己"看着办"。
+
+用法：
+  python tools/postprocess_image.py --raw  <图片> <out.raw>
+  python tools/postprocess_image.py --bake <raw> <w> <h> <action> <out.png>
+stdout 只输出一行 JSON；失败也输出 JSON 并以非零码退出。
+"""
+import io
+import json
+import sys
+
+try:
+    import numpy as np
+    from PIL import Image
+except Exception as exc:  # 依赖缺失时明确失败，不静默产出"没处理过"的图
+    print(json.dumps({"ok": False, "error": "缺少 numpy / Pillow：%s" % exc}, ensure_ascii=False))
+    sys.exit(3)
+
+OUT_EDGE = 2000          # 亚马逊主图建议最长边 ≥1000；统一 2000 方便缩放
+SUBJECT_FILL = 0.90      # 商品占画幅 90%（官方下限 85%，留 10% 边距）
+PAD = 0.08               # bbox 四周留白比例
+CAND_LOCAL_MIN = 240     # whiten-local：近白候选
+CAND_GLOBAL_MIN = 120    # whiten-global：含浅灰阴影的候选（水印区另行排除）
+CAND_SPREAD = 18         # 中性色通道差上限
+WATERMARK_GUARD = (0.75, 0.86)  # 与 image-audit.js FIX_RULES.watermark 保持一致
+
+
+def emit(obj, code=0):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.exit(code)
+
+
+def read_raw(path, w, h):
+    with io.open(path, "rb") as f:
+        buf = f.read()
+    if len(buf) != w * h * 4:
+        emit({"ok": False, "error": "raw 像素长度不匹配：期望 %d，实际 %d" % (w * h * 4, len(buf))}, 4)
+    return np.frombuffer(buf, dtype=np.uint8).reshape((h, w, 4)).copy()
+
+
+def connected_from_border(cand):
+    """从四边种子出发做 8 邻域连通扩张；只把"连到画面边缘的候选区"当背景。
+
+    为什么不用全图阈值：白色商品本身也是近白色，整图阈值会把它一起抹掉。
+    边缘连通能保证只处理背景，同时不引入 scipy 等重依赖。
+    """
+    h, w = cand.shape
+    lab = np.zeros((h, w), dtype=bool)
+    lab[0, :] |= cand[0, :]
+    lab[-1, :] |= cand[-1, :]
+    lab[:, 0] |= cand[:, 0]
+    lab[:, -1] |= cand[:, -1]
+    for _ in range(128):
+        prev = lab.copy()
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)):
+            shifted = np.zeros_like(lab)
+            ys = slice(max(0, dy), h + min(0, dy))
+            xs = slice(max(0, dx), w + min(0, dx))
+            yd = slice(max(0, -dy), h + min(0, -dy))
+            xd = slice(max(0, -dx), w + min(0, -dx))
+            shifted[ys, xs] = lab[yd, xd]
+            lab |= shifted & cand
+        if np.array_equal(lab, prev):
+            break
+    return lab
+
+
+def large_components(mask, min_ratio=0.015):
+    """把"面积 ≥1.5% 的中性浅灰连通块"都当背景。
+
+    为什么比只从四边扩张更准：实测图里有一块灰墙被商品挡住、并不连到画面边缘，
+    但它显然不是商品。白色开关这类小面积高光则因为 <1.5% 被保留下来。
+    """
+    h, w = mask.shape
+    seen = np.zeros((h, w), dtype=bool)
+    bg = np.zeros((h, w), dtype=bool)
+    min_area = max(64, int(h * w * min_ratio))
+    ys, xs = np.where(mask)
+    for sy, sx in zip(ys.tolist(), xs.tolist()):
+        if seen[sy, sx]:
+            continue
+        stack = [(sy, sx)]
+        seen[sy, sx] = True
+        comp = []
+        while stack:
+            y, x = stack.pop()
+            comp.append((y, x))
+            for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+                if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not seen[ny, nx]:
+                    seen[ny, nx] = True
+                    stack.append((ny, nx))
+        if len(comp) >= min_area:
+            for y, x in comp:
+                bg[y, x] = True
+    return bg
+
+
+def cmd_raw(args):
+    src, dst = args[0], args[1]
+    try:
+        im = Image.open(src).convert("RGBA")
+    except Exception as exc:
+        emit({"ok": False, "error": "图片解码失败：%s" % exc}, 5)
+    arr = np.asarray(im, dtype=np.uint8)
+    with io.open(dst, "wb") as f:
+        f.write(arr.tobytes())
+    emit({"ok": True, "w": im.width, "h": im.height, "raw": dst})
+
+
+def cmd_bake(args):
+    raw_path, ws, hs, action, dst = args[0], int(args[1]), int(args[2]), args[3], args[4]
+    if action not in ("none", "whiten-local", "whiten-global"):
+        emit({"ok": False, "error": "未知 action：%s" % action}, 6)
+    rgba = read_raw(raw_path, ws, hs)
+    rgb = rgba[:, :, :3].astype(np.int16)
+    mn = rgb.min(axis=2)
+    mx = rgb.max(axis=2)
+    spread = mx - mn
+
+    if action == "none":
+        bg = np.zeros((hs, ws), dtype=bool)
+    else:
+        threshold = CAND_LOCAL_MIN if action == "whiten-local" else CAND_GLOBAL_MIN
+        cand = (mn >= threshold) & (spread <= CAND_SPREAD)
+        if action == "whiten-global":
+            # 🔴 右下角水印灰底不参与铺白：检测归检测，绝不顺手擦掉水印。
+            guard_y = int(hs * WATERMARK_GUARD[1])
+            guard_x = int(ws * WATERMARK_GUARD[0])
+            cand[guard_y:, guard_x:] = False
+            bg = large_components(cand)
+        else:
+            bg = connected_from_border(cand)
+
+    subject = ~bg
+    ys, xs = np.where(subject)
+    bbox = None
+    if len(xs):
+        x0, x1 = int(xs.min()), int(xs.max()) + 1
+        y0, y1 = int(ys.min()), int(ys.max()) + 1
+        bbox = [x0, y0, x1, y1]
+    else:
+        emit({"ok": False, "error": "整张图都被判成背景，拒绝产出空图"}, 7)
+
+    # 铺白：背景置 255；主体保留。edges 是"候选但未连通到边缘"的像素，交给主体。
+    out = rgba.copy()
+    out[bg, 0:3] = 255
+    out[bg, 3] = 255
+    img = Image.fromarray(out, "RGBA").crop(tuple(bbox))
+
+    pad = max(1, round(max(bbox[2] - bbox[0], bbox[3] - bbox[1]) * PAD))
+    canvas = Image.new("RGBA", (img.width + 2 * pad, img.height + 2 * pad), (255, 255, 255, 255))
+    canvas.alpha_composite(img, (pad, pad))
+
+    scale = OUT_EDGE * SUBJECT_FILL / max(canvas.width, canvas.height)
+    nw = max(1, min(OUT_EDGE, round(canvas.width * scale)))
+    nh = max(1, min(OUT_EDGE, round(canvas.height * scale)))
+    canvas = canvas.resize((nw, nh), Image.LANCZOS)
+    final = Image.new("RGBA", (OUT_EDGE, OUT_EDGE), (255, 255, 255, 255))
+    final.alpha_composite(canvas, ((OUT_EDGE - nw) // 2, (OUT_EDGE - nh) // 2))
+    final.convert("RGB").save(dst, "PNG", optimize=True)
+
+    emit({
+        "ok": True, "out": dst, "action": action, "bbox": bbox,
+        "bgRatio": round(float(bg.mean()) * 100, 2),
+        "source": [ws, hs], "output": [OUT_EDGE, OUT_EDGE],
+    })
+
+
+def main():
+    if len(sys.argv) < 2:
+        emit({"ok": False, "error": "缺少模式参数 --raw / --bake"}, 2)
+    mode = sys.argv[1]
+    if mode == "--raw":
+        cmd_raw(sys.argv[2:])
+    elif mode == "--bake":
+        cmd_bake(sys.argv[2:])
+    else:
+        emit({"ok": False, "error": "未知模式：%s" % mode}, 2)
+
+
+if __name__ == "__main__":
+    main()
 ````
 
 #### `tools/mcp-setup.mjs`
@@ -35896,7 +45481,7 @@ Write-Host "  Get-ScheduledTaskInfo -TaskName $TaskName   # LastTaskResult = 0 �
 
 > 生成本合集（只读）：按目录结构输出树、清单与全文
 >
-> 425 行｜35.0 KB｜sha256:f5e7447da3
+> 451 行｜40.9 KB｜sha256:f94d6f7e21
 
 ````javascript
 /**
@@ -35935,6 +45520,7 @@ const CN = {
   browser: COUNTS["browser-selftest"],
   mcp: COUNTS["mcp-selftest"],
   keywords: COUNTS["keywords-selftest"],
+  agent: COUNTS.agent,
 };
 const THREE = CN.selftest + CN.server + CN.browser;
 
@@ -35945,8 +45531,8 @@ const GROUPS = [
     note: "启动入口、页面骨架与零依赖声明。除了 `.env.example`，根目录不放业务逻辑。",
     files: [
       ["package.json", "零依赖声明与 npm 脚本；`type: module` 与 `engines.node>=20.15` 是整站能跑起来的前提", "—"],
-      ["index.html", "8 个视图的 DOM 骨架，不含业务逻辑（逻辑全在 `assets/app.js`）", "—"],
-      ["server.mjs", "零依赖 HTTP 服务：25 个接口、静态白名单、Host / 同源校验、SSRF 拦截、配置原子写、SSE 转发", "由 `node server.mjs` 直接启动"],
+      ["index.html", "5 个视图的 DOM 骨架，不含业务逻辑（逻辑全在 `assets/app.js`）", "—"],
+      ["server.mjs", "零依赖 HTTP 服务：26 个接口、静态白名单、Host / 同源校验、SSRF 拦截、配置原子写、SSE 转发", "由 `node server.mjs` 直接启动"],
       ["server-public.mjs", "线上部署入口：只覆盖 HOST / PUBLIC_HOSTS / LISTING_NO_KEY_WRITE 三个环境变量，其余全部复用 `server.mjs`", "由 `node server-public.mjs` 启动"],
       [".env.example", "全部配置项的样例，密钥一律留空", "复制为 `.env.local` 后填写"],
       [".github/workflows/keywords.yml", "每周定时采集词库（周一 02:17 UTC + 手动触发）：跑采集器 → 跑词库自检 → 提交快照。失败不覆盖旧数据，job 会红", "由 GitHub Actions 触发"],
@@ -35959,6 +45545,8 @@ const GROUPS = [
       ["assets/app.js", "前端外壳：视图路由、SSE 事件分发、消息渲染、各视图绑定、图片库与产物面板、Rufus / 竞品两张卡的渲染", "`ICONS` / `iconSvg`"],
       ["assets/api.js", "传输层：配置读写、探活（成功 60s / 失败 5s 双档 TTL）、SSE 解析、上传 / 生图 / 识图 / LLM 请求", "`probeServer` `streamSSE` `generateImage` `callVision` 等"],
       ["assets/orchestrator.js", "编排层：意图判定（含否定）、画幅解析、主体抽取、`runLocalTurn` 七步流程；浏览器与服务端共用同一份", "`runLocalTurn` `runTurn` `isNegative` `parseRatio` `extractSubject`"],
+      ["assets/img2img-fit.js", "图生图适用性表：per-template 判断「这张参考图能不能当参考」（5 个模板明确拒绝 + 保留要素清单）。**刻意与生成物 `templates.js` 分开** —— 生成物不手改，判断单独成表", "`IMG2IMG_FIT` `img2imgFit`"],
+      ["assets/failure-modes.js", "失败模式反查表：11 条「症状 → 原因 → 护栏 → 所在层」，护栏指向真实存在的函数而不是 grep 字符串；`guardCoverage()` 自报覆盖率", "`FAILURE_MODES` `guardExists` `guardCoverage`"],
       ["assets/prompt-engine.js", "规则引擎：色板 / 占比 / 信息架构 / 否定清单 / 角度景别 / Style Lock / 模板匹配 / Prompt 组装 / 机械自检 / 画幅映射表", "`composePrompt` `planImagePack` `auditPlan` `matchTemplate` `RATIO_PIXELS`"],
       ["assets/listing.js", "Listing 规则与字段：28 条质检规则（每条带可执行的 `fix`）、关键词挖掘、草稿生成、后台字段导出、Flat File CSV、覆盖度分析（支持 `targets` 分组）、多竞品对比", "`lintListing` `generateListingDraft` `exportListingFields` `analyzeCoverage`"],
       ["assets/score.js", "健康分（项目自定义加权）：8 维权重单源、硬规则命中封顶 55、扣分项带 ruleId/source/fix、缺数据的维度不参与计分（按已计权重归一）", "`scoreListing` `SCORE_DIMS` `gradeOf`"],
@@ -35994,21 +45582,42 @@ const GROUPS = [
     ],
   },
   {
+    dir: "agent/",
+    note: "Agent 编排层（2026-12-06，W1–W6）。**判断逻辑全在这里的纯函数里**，`server.mjs` 只负责收请求、发 SSE 事件。单 Agent 三段式：Planner 拆步骤 → Executor 按 DAG 执行 → Critic 判「这次交付成不成立」。",
+    files: [
+      ["agent/index.mjs", "唯一出口：只导出 `registry`（不导出工具实现）与纯函数，避免调用方绕过注册表直接跑工具", "`registry` `plan` `runPlan` `critique` `runAgent` `createMemory` `createRunLog`"],
+      ["agent/envelope.mjs", "统一信封：`{ok,data,evidence,confidence,cost_ms,equiv_class,handle,error}`；置信度越界返回 `null`（不夹取、不猜 0.8），证据只认带 `source` 的条目", "`okEnvelope` `failEnvelope` `normalizeConfidence` `evidenceFromHits` `checkEnvelope`"],
+      ["agent/registry.mjs", "工具白名单与调用入口：参数校验（不做类型强转）→ run → 包信封 → 由 registry 测 `cost_ms`；等价类只有同类可互替，`control` 不参与降级", "`createRegistry` `validateArgs` `EQUIV` `canDowngrade`"],
+      ["agent/tools.mjs", "13 个工具的真实实现（质检 / 预校验 / 覆盖度 / 词频 / 权重 / 快照 / 搜索建议 / 出图 Prompt / 图包规划 / 主体抽取 / 驱动力诊断 / 模板匹配 / 反问）。全部复用 `assets/` 里的同一份纯函数，不另写一套", "`TOOLS`"],
+      ["agent/planner.mjs", "Planner：模型计划（温度 0）→ 校验 DAG（幻觉工具 / 重复 id / 依赖缺失 / 成环 / 超 12 步 / 出网 >3 / 反问必须是终点）→ 失败退确定性规则计划 → 都不行如实失败", "`plan` `validatePlan` `planByRules` `extractJSON` `MAX_STEPS`"],
+      ["agent/executor.mjs", "Executor：拓扑执行、`@s1.terms[*].term` 数据绑定、失败重试 1 次、等价类降级（有下游就不降级）、未确认写操作挡成 `blocked`、逐事件回调", "`runPlan` `bindArgs` `resolveRef` `MAX_RETRY`"],
+      ["agent/critic.mjs", "Critic：任务级 rubric + 9 类检查（失败 / 跳过 / 步数不足 / 禁用工具 / 无证据 / 缺字段 / 置信度 / 空跑），归因到 `cause_class` 并给有界 `fix_ops`；规则拦截只上报、不给绕过", "`critique` `buildRubric` `CAUSE` `MAX_FIX_OPS`"],
+      ["agent/loop.mjs", "主循环：规划 → 执行 → 评审 →（最多 1 次）重规划；反问即暂停；写操作先给预览、确认后才执行；结论如实（不把 P 级问题包装成部分成功）", "`runAgent` `MAX_REPLAN`"],
+      ["agent/memory.mjs", "三库记忆（run / session / pref），落盘 `data/agent/memory.json`（tmp + rename 原子替换）。`forScoring()` **故意不返回 prefs**，让「偏好不进分数」可被断言", "`createMemory` `createMemoryCore` `LIMITS`"],
+      ["agent/runlog.mjs", "内存里的运行事件日志（8 次运行 × 400 事件），支持 SSE 断线按 `Last-Event-ID` 续传；未知 runId 返回 `null` 而不是空数组", "`createRunLog`"],
+    ],
+  },
+  {
     dir: "tools/",
     note: "自检与构建脚本。自检脚本**只读**业务代码，且一律把数据目录重定向到临时目录，不碰真实数据。",
     files: [
       ["tools/selftest.mjs", `${CN.selftest} 条断言：纯函数行为 + 源码级静态断言（28 条规则逐条的 fix、hits[].why/fix、覆盖度扩展向后兼容、CSV 往返、零 process.cwd()），不联网、不写盘`, "由 `node tools/selftest.mjs` 运行"],
       ["tools/verify-server.mjs", `${CN.server} 条断言：真起服务打接口（SSRF / 目录穿越 / Host / 同源 / 配置原子写 / 打包下载 / 外部数据源门禁 / 无账号时的示例数据 / 词根覆盖层 / CSV 导出 / 历史对比）`, "由 `node tools/verify-server.mjs` 运行"],
-      ["tools/browser-selftest.mjs", `${CN.browser} 条断言：CDP 驱动无头浏览器，点遍 8 个视图并跑采集→对比闭环、外部数据源的示例入口、词库页默认收起的 6 个折叠区与双覆盖率渲染`, "由 `node tools/browser-selftest.mjs` 运行"],
+      ["tools/browser-selftest.mjs", `${CN.browser} 条断言：CDP 驱动无头浏览器，点遍 5 个视图并跑采集→对比闭环、外部数据源的示例入口、词库页默认收起的 6 个折叠区与双覆盖率渲染`, "由 `node tools/browser-selftest.mjs` 运行"],
       ["tools/collect-keywords.mjs", "每周词库采集器：词根覆盖层 → 搜索建议（194 条基线）→ 类目榜单 → ASIN；合并上一份保 firstSeen，同日重跑写 `-2` 不覆盖，落一份 <40KB 的历史投影。一句话都不通时**拒绝写盘**（exit 2）；非 US 站点未实测则默认拒绝（exit 4，须显式 `--allow-unverified`）", "由 `node tools/collect-keywords.mjs` 运行，`--dry-run` 用 fixture 跑完整管线"],
       ["tools/keywords-selftest.mjs", `${CN.keywords} 条断言：种子表口径、ASIN 字段对齐、合并唯一性、陈旧四态边界、采集器实跑（dry-run 到临时目录）、失败不覆盖、状态文件与文件锁、词面契约、词根覆盖层冲突语义、站点文件路径、历史投影体积、两期词 / ASIN 对比`, "由 `node tools/keywords-selftest.mjs` 运行"],
       ["tools/fixtures/keywords/dry-run.json", "**自检专用假数据**（不是真实抓取结果）：6 个词根 × 若干建议词 + 3 个类目的 ASIN。只为验证管线", "被 --dry-run 与 keywords-selftest 读取"],
       ["tools/fixtures/external/sellersprite-demo.json", "**示例数据**（`demo: true`，12 个词）：给没有卖家精灵账号的人先看清「导入之后长什么样」。只读仓库里的这一份，不写 `data/external/`", "被 `/api/external/terms?demo=1` 读取（设置页「没有账号？看示例对比」）"],
       ["tools/mcp-selftest.mjs", `${CN.mcp} 条断言：真起 MCP 进程、真灌 JSON-RPC，验 stdout 纯度 / 工具契约 / 「未判定 ≠ 通过」口径 / 客户端配置可用性；另用本地 mock 服务验 Streamable HTTP 客户端（SSE/JSON 双格式、会话 id、超时、401）与外部词表归一；结尾硬断言 \`data/\` 一字节未变`, "由 `node tools/mcp-selftest.mjs` 运行"],
+      ["tools/agent-selftest.mjs", `${CN.agent} 条断言：注册表白名单（含原型链）、参数校验、信封、证据、等价类、真实工具调用、Planner 的 DAG 校验、Executor 的重试 / 降级 / 未确认写操作拦截、runlog 续传、Critic 归因、三库记忆、主循环的有界重规划与反问暂停`, "由 `node tools/agent-selftest.mjs` 运行"],
+      ["tools/agent-eval.mjs", "离线评测：40 条金标 / 160 个判定点，覆盖规则意图、计划层注入（坏计划被拒 + 规则接管）、执行层注入（超时 / 报错 / 降级）、质量层（无证据 / 缺字段）；P0 判据只有一条 —— 「无证据却判通过」", "由 `node tools/agent-eval.mjs` 运行"],
+      ["tools/fixtures/agent-gold.json", "评测金标（**人工写的期望**，不是跑出来再抄回去的结果）：A 规则意图 15 / B 计划层注入 10 / C 执行层注入 8 / D 质量层 7", "被 agent-eval.mjs 读取"],
+      ["tools/fixtures/agent-eval-result.json", "最近一次评测结果快照（判定点逐条结论），用于对比回归", "由 agent-eval.mjs 写入"],
       ["tools/assert-count.mjs", "断言数守卫：实际少于期望就算失败（删断言/循环集合变小都会红），多于期望只提示去更新期望值", "被三套自检 import"],
       ["tools/expected-counts.json", "断言数期望值（唯一事实源）。只许上调，下调必须有理由", "被 tools/assert-count.mjs 读取"],
       ["tools/build-templates.mjs", "从参考仓的模板 JSON 生成 `assets/templates.js`，含必填字段校验与回读校验", "由 `node tools/build-templates.mjs` 运行"],
       ["tools/check-doc-numbers.py", "核对文档里的行数 / 断言数 / 文件数是否与磁盘一致（文档会安静地说出过期数字，所以需要机器核对）", "由 `python tools/check-doc-numbers.py` 运行"],
+      ["tools/postprocess_image.py", "成图后处理（只做像素变换不做判断）：--raw 导出 RGBA 供 Node 共用纯函数体检；--bake 按服务端拍板的 action 铺白 / 裁切 / 居中到 2000×2000，右下角水印区明确排除在铺白之外", "由 `server.mjs` 在出图后调用，依赖 Pillow + numpy"],
       ["tools/mcp-setup.mjs", "一键生成 6 份客户端配置到 `data/mcp-setup/`（claude-code / claude-desktop / cursor / vscode / codex / workbuddy）；**绝不覆盖**客户端已有配置", "由 `node tools/mcp-setup.mjs` 运行，`--list` 只看不写"],
       ["tools/schedule-weekly.ps1", "Windows 计划任务注册（周日晚 22:00）：node 绝对路径 + IgnoreNew 并发策略 + 日志落 `data/keywords/logs/`；`-DryRun` 只打印不注册", "由 `powershell -File tools/schedule-weekly.ps1 -DryRun` 查看"],
       [SELF, "生成本合集（只读）：按目录结构输出树、清单与全文", "由 `node tools/export-sources.mjs` 运行"],
@@ -36051,8 +45660,10 @@ const GROUPS = [
     files: [
       ["docs/SPEC-P0-1-rufus.md", "Rufus 检查模块的规格即契约：15 条 EARS 验收标准 + 15 条主动登记的已知边界", "—"],
       ["docs/decisions/ADR-001-rufus-module.md", "架构决策记录（MADR）：把每条验收标准落成可机械验证的 fixture", "—"],
+      ["docs/decisions/ADR-002-externals-不加权重.md", "架构决策记录（MADR）：**明确不做**「给 externals 快照加权重」这条路（C5 路径①）。三条理由 + 三条重评触发条件 + 承认代价 —— 记录「为什么不改」和记录「改了什么」一样重要", "—"],
       ["docs/整合方案-竞品关键词进工作台.md", "竞品关键词整合的可执行方案：能力盘点、形态决策、五阶段步骤、删除清单、风险登记", "—"],
       ["docs/测试盲区清单.md", "**全绿不等于对**：按「坏了会怎样」排序的盲区清单（外部站点改版、真实 API 漂移、IndexedDB 边界、规则本身、视觉/可达性、浏览器矩阵），含明确「不做」的清单与加断言的口径", "—"],
+      ["docs/Agent评测报告-2026-12-06.md", "Agent 离线评测报告：40 条金标 / 160 个判定点逐条结论、P0 判定口径、四类故障注入的期望与实际对照", "由 `node tools/agent-eval.mjs` 重新生成"],
     ],
   },
 ];
@@ -36230,7 +45841,7 @@ GROUPS.forEach((g, gi) => {
 /* ── 附录 A：HTTP 接口 ────────────────────────────────────────── */
 w("## 附录 A · HTTP 接口一览");
 w("");
-w("服务端共 25 个接口，全部同源、无第三方依赖。写接口一律要求 `Content-Type: application/json` 且同源（防 CSRF）；线上只读实例会额外把写接口全部挡成 403。");
+w("服务端共 26 个接口，全部同源、无第三方依赖。写接口一律要求 `Content-Type: application/json` 且同源（防 CSRF）；线上只读实例会额外把写接口全部挡成 403。");
 w("");
 w("| 方法 | 路径 | 作用 | 备注 |");
 w("|---|---|---|---|");
@@ -36481,7 +46092,7 @@ process.stderr.write(`已写入 ${OUT}（${doc.length.toLocaleString("en-US")} �
 
 ---
 
-### 4.4 mcp/
+### 4.5 mcp/
 
 #### `mcp/server.mjs`
 
@@ -38277,7 +47888,7 @@ args = ["<PROJECT_DIR>/mcp/server.mjs"]
 
 ---
 
-### 4.5 data/keywords/
+### 4.6 data/keywords/
 
 #### `data/keywords/roots.json`
 
@@ -38298,7 +47909,7 @@ args = ["<PROJECT_DIR>/mcp/server.mjs"]
 
 ---
 
-### 4.6 examples/
+### 4.7 examples/
 
 #### `examples/mcp-demo.mjs`
 
@@ -38710,7 +48321,7 @@ main();
 
 ---
 
-### 4.7 docs/
+### 4.8 docs/
 
 #### `docs/SPEC-P0-1-rufus.md`
 
@@ -39431,6 +49042,69 @@ R4 覆盖判定（可执行，A1 定稿；`K` = 该题的 key 类 hint 集合，
 | 尺码表特例 | 图内 "SIZE: S/M/L" 且五点无尺码则命中；五点含 "Sizes S-L available" 则通过 | R5 |
 ````
 
+#### `docs/decisions/ADR-002-externals-不加权重.md`
+
+> 架构决策记录（MADR）：**明确不做**「给 externals 快照加权重」这条路（C5 路径①）。三条理由 + 三条重评触发条件 + 承认代价 —— 记录「为什么不改」和记录「改了什么」一样重要
+>
+> 54 行｜2.6 KB｜sha256:810e6f5c14
+
+````markdown
+# ADR-002：`externals` 不加权重分值（C5 路径① 明确不做）
+
+- 日期：2026-12-07
+- 状态：**已决定，不再讨论**
+- 触发：参考项目评审里 B-14「不可行的结论也写成带权重分值的表」，提出三个候选落点
+- 相关代码：`assets/listing.js` 的 `precheckForUpload()`（`externals` 字段）
+
+---
+
+## 背景
+
+外部参考项目（`Amazon-Skills-Liang` 的合规 skill）会把"不可行 / 无法判定"的项也写进一张**带权重分值的表**，
+读起来整齐。评审时提出三个可以照做的落点：
+
+1. `precheckForUpload()` 的 `externals` —— 本工具唯一输出「不可行 / 不可判定」结论的地方；
+2. `analyzeCoverage()` —— 已经是带权重分值的表；
+3. `groupByAdvice()` —— 四档分桶，缺「不建议」档。
+
+## 决定
+
+**只做 ②③，①不做。** ②③ 已实施（`notRecommended` / `avoid` 桶）。
+
+## 为什么 ① 不做
+
+1. **它会让工具在最不该自信的地方显得自信。**
+   `externals` 的语义是"这件事本工具**不生成、也不校验**"（认证、检测报告、平台资质）。
+   给它加权重，等于把"我判断不了"包装成"我判断了，权重 0.4"。用户会拿这个分值去做决定。
+
+2. **它会破坏 MCP 工具输出契约。**
+   `precheckForUpload()` 的输出有 4 个消费方（前端卡片、`/api/export`、MCP 工具、批量质检）。
+   在 `externals` 里塞权重字段，等于改一个**已被外部客户端解析**的结构；
+   改完还得给每个消费方加兼容分支 —— 成本高，收益是"看起来整齐"。
+
+3. **项目里已经写死过这条红线。**
+   `listing.js` 的 `externals` 分支注释明写：
+   > 把 ③ 混进 ① 是常见的骗人方式。
+   且 `externals` 的返回值**刻意不含任何「全部通过」字样**。这条不是遗漏，是设计。
+
+## 若将来一定要做（触发条件）
+
+只有同时满足以下三条才重新评估：
+
+1. 本工具**真的接入了**认证/检测数据源（能给出依据，而不是"我们推测"）；
+2. 权重逐条标注依据等级（沿用 `sourceTier` 的 `official` / `practitioner` 两档）；
+3. 消费方全部升级完毕，且 MCP 契约有版本号。
+
+任一条不满足 → 维持现状：**不加权重，只说不做**。
+
+## 代价（明确承认）
+
+- 界面上 `externals` 那一段"没有分值"，看起来比参考项目的表**不整齐**；
+- 用户无法用它做量化对比，只能读到"这项需要你自己确认"。
+
+这是**刻意接受的代价**：整齐是审美，判断权是责任。宁可看起来不整齐，也不在判断不了的地方给数字。
+````
+
 #### `docs/整合方案-竞品关键词进工作台.md`
 
 > 竞品关键词整合的可执行方案：能力盘点、形态决策、五阶段步骤、删除清单、风险登记
@@ -39715,29 +49389,35 @@ python tools/make-share-pack.py                       # 重打分享包
 
 > **全绿不等于对**：按「坏了会怎样」排序的盲区清单（外部站点改版、真实 API 漂移、IndexedDB 边界、规则本身、视觉/可达性、浏览器矩阵），含明确「不做」的清单与加断言的口径
 >
-> 149 行｜10.7 KB｜sha256:b39c32479a
+> 160 行｜12.5 KB｜sha256:5cba90e06d
 
 ````markdown
 # 测试盲区清单
 
-> 写这份东西的原因：**842 条断言全绿，很容易被读成"这个工具是对的"。**
+> 写这份东西的原因：**2,006 条断言全绿，很容易被读成"这个工具是对的"。**
 > 它不是。断言只证明"这些具体行为没坏"，不证明"规则本身符合亚马逊官方规则"，
 > 也不证明"在别人的机器上、别人的网络里、别人的数据下同样成立"。
 > 把没测的部分写下来，是为了让"全绿"这个词有边界 —— 和界面里那些 `externals` 一个道理。
 
-**当前基线（2026-11-07）**
+**当前基线（2026-12-07）**
 
 | 套件 | 条数 | 跑什么 | 不跑什么 |
 |---|---:|---|---|
-| `tools/selftest.mjs` | 509 | 纯函数行为：规则、Prompt、导出、状态语义、快照对比、语种边界 | 不碰真实数据、不发网络请求 |
-| `tools/verify-server.mjs` | 211 | 服务端契约：只读门、断连取消、资源闸门、IP 钉死、配置写盘、词库读接口 | 用 mock 上游，不打真实生图/LLM 接口 |
-| `tools/browser-selftest.mjs` | 122 | 真实 Chrome：IndexedDB、DOM 交互、下拉替身、CSV 导出、词库四态 / 体检卡文案 | 只测"点完 DOM 里有什么"，不测像素 |
-| `tools/mcp-selftest.mjs` | 175 | MCP 协议往返：stdout 纯度、8 个工具契约、配置可用、`data/` 未写 | 不覆盖真实客户端（Claude Desktop / Cursor）的加载行为 |
-| `tools/keywords-selftest.mjs` | 111 | 词根表、合并口径、ASIN 字段对齐、陈旧四态、**采集器 dry-run 实跑**、状态文件与文件锁 | **不真去抓亚马逊**（真实采集在 Actions 里跑） |
+| `tools/selftest.mjs` | 764 | 纯函数行为：规则、Prompt、导出、状态语义、快照对比、语种边界、图生图适用性、失败模式反查表 | 不碰真实数据、不发网络请求 |
+| `tools/verify-server.mjs` | 357 | 服务端契约：只读门、断连取消、资源闸门、IP 钉死、配置写盘、词库读接口、SSE 事件契约（`degraded` / `usage`） | 用 mock 上游，不打真实生图/LLM 接口 |
+| `tools/browser-selftest.mjs` | 218 + 16 联网附加 | 真实 Chrome：IndexedDB、DOM 交互、下拉替身、CSV 导出、词库四态 / 体检卡文案、降级气泡与成本三态 | 只测"点完 DOM 里有什么"，不测像素 |
+| `tools/mcp-selftest.mjs` | 248 | MCP 协议往返：stdout 纯度、8 个工具契约、配置可用、`data/` 未写 | 不覆盖真实客户端（Claude Desktop / Cursor）的加载行为 |
+| `tools/keywords-selftest.mjs` | 144 | 词根表、合并口径、ASIN 字段对齐、陈旧四态、**采集器 dry-run 实跑**、状态文件与文件锁、history 成本字段 | **不真去抓亚马逊**（真实采集在 Actions 里跑） |
+| `tools/agent-selftest.mjs` | 275 | 注册表白名单、参数校验、信封、证据出处、等价类降级、计划校验、执行器重试、决策轨迹与模型调用台账 | 不覆盖真实上游模型的稳定性 |
 
-前三套是产品回归（合计 842），后两套单列 —— 口径见 `tools/expected-counts.json`。
+前三套是产品回归（合计 1339），后三套单列 —— 口径见 `tools/expected-counts.json`。
 三套**必须顺序跑**（并行会互相把对方的报告文件当变动）。条数由
 `tools/expected-counts.json` + `tools/assert-count.mjs` 守住：**少了算失败，多了只提示**。
+
+> 🔴 **`browser-selftest` 的 218 与「16 条联网附加」是两个账本**（2026-12-07 拆开）：
+> 那 16 条会真去抓一次亚马逊榜单，它们走独立的 `ckNet` 计数 —— **不进 218、不影响退出码，但单独打印「通过 N / 失败 M」**。
+> 拆的理由是：外部网络抖动不该被算成我们的 bug（会让整套红得没有信息量），
+> 但也**不能静默藏起来**（那等于把"没测"说成"测了"）。判据是「我们的行为对不对」，不是「亚马逊今天开不开门」。
 
 ---
 
@@ -39762,6 +49442,11 @@ python tools/make-share-pack.py                       # 重打分享包
   画幅吸附逻辑测的是**我们发什么**，不是**对方收不收**。
 - **你会看到什么**：出图报错信息里出现没见过的状态码；或图出来了但比例跟 `sizeNote` 说的不一致。
 - **怎么补**：用真 Key 跑一次冒烟（人工，不进门禁）。**成本 = 一次调用费，所以不进 CI。**
+- 🔴 **这条已经用血换过一次实例（2026-12-07）**：智谱 `/images/generations` 的请求体**根本没有图片字段**，
+  我们发的 `image_urls` 被**静默忽略** —— 不报错、照常返回图，界面上「图生图成功」，
+  模型其实从没见过那张图。mock 上游"友好地"接受了一切，所以 2,000 条断言一条都没红。
+  **现在的口径**：`IMG_IMG2IMG_FIELD` 留空 = 按"上游不收图"处理（不发图 + 如实告知 + `mode` 落成 `txt2img`）；
+  填了才发。**换任何一家生图接口，第一件事是去它文档里确认有没有图片输入字段** —— 不要用"OpenAI 兼容"推断。
 
 ### B3 · IndexedDB 的真实边界
 
@@ -39869,11 +49554,109 @@ python tools/make-share-pack.py                       # 重打分享包
 5. 顺序跑三套：`selftest` → `verify-server` → `browser-selftest`。
 ````
 
+#### `docs/Agent评测报告-2026-12-06.md`
+
+> Agent 离线评测报告：40 条金标 / 160 个判定点逐条结论、P0 判定口径、四类故障注入的期望与实际对照
+>
+> 89 行｜5.5 KB｜sha256:ae1d6dd0c6
+
+````markdown
+# Agent 离线评测报告（2026-12-06）
+
+> 由 `node tools/agent-eval.mjs` 生成。**不联网、不调模型**：`model` 字段是预置的模型输出样本，
+> 用来验证「模型给了坏东西时系统怎么反应」。所以这份报表可复现，不同日期跑出来的差异只可能来自代码。
+
+## 总览
+
+| 指标 | 值 |
+|---|---|
+| 金标任务 | 40 条 |
+| 判定点 | 160 个 |
+| 通过 | **160 / 160（100.0%）** |
+| 🔴 P0（无证据却判通过） | **0** |
+| 发生降级的步骤 | 2 |
+| 触发重规划的任务 | 8 |
+| 平均耗时 | 2 ms |
+
+## 按判定维度
+
+| 维度 | 通过 / 总数 | 说明 |
+|---|---|---|
+| 结论（ok / stage） | 42 / 42 | — |
+| 计划命中（该有的工具都在） | 15 / 15 | — |
+| 无证据不得判通过 | 40 / 40 | — |
+| 步数下限 | 16 / 16 | — |
+| 计划来源（坏计划是否被规则接管） | 10 / 10 | — |
+| 回退原因写明 | 10 / 10 | — |
+| 坏工具没进最终计划 | 9 / 9 | — |
+| 归因（cause_class） | 10 / 10 | — |
+| 步骤状态（failed / skipped / degraded） | 7 / 7 | — |
+| Critic 指出的问题 | 1 / 1 | — |
+
+## 按任务类别
+
+| 类别 | 通过 / 总数 |
+|---|---|
+| A 规则意图 | 15 / 15 |
+| B 计划层注入 | 9 / 10 |
+| C 执行层注入 | 2 / 8 |
+| D 质量层 | 3 / 7 |
+
+## 逐条结果
+
+| # | 任务 | 类型 | 结论 | 工具链 | 归因 | 证据 | 重规划 |
+|---|---|---|---|---|---|---|---|
+| T01 | 帮我质检这条 listing | rules | ok | lint_listing → precheck_upload | none | 5 | 0 |
+| T02 | 这条 listing 有没有合规问题 | rules | ok | lint_listing → precheck_upload | none | 3 | 0 |
+| T03 | 帮我过一遍上传前预校验 | rules | ok | lint_listing → precheck_upload | none | 5 | 0 |
+| T04 | 看看关键词覆盖够不够 | rules | ok | mine_keywords → analyze_coverage | none | 30 | 0 |
+| T05 | 挖一下高频词 | rules | ok | mine_keywords → analyze_coverage | none | 30 | 0 |
+| T06 | 关键词够不够，漏了哪些 | rules | ok | mine_keywords → analyze_coverage | none | 17 | 0 |
+| T07 | 帮我出图 | rules | ok | extract_subject → plan_image_pack | none | 0 | 0 |
+| T08 | 生成主图提示词 | rules | ok | extract_subject → plan_image_pack | none | 0 | 0 |
+| T09 | 检查一下，顺便看关键词覆盖 | rules | ok | lint_listing → precheck_upload → mine_keywords → analyze_coverage | none | 35 | 0 |
+| T10 | 质检并生成图片规划 | rules | ok | lint_listing → precheck_upload → extract_subject → plan_image_pack | none | 3 | 0 |
+| T11 | lint 一下这条 listing | rules | ok | lint_listing → precheck_upload | none | 5 | 0 |
+| T12 | 审一下这个标题有没有问题 | rules | ok | lint_listing → precheck_upload | none | 3 | 0 |
+| T13 | 覆盖率如何 | rules | ok | mine_keywords → analyze_coverage | none | 30 | 0 |
+| T14 | 帮我把这条 listing 过一遍质检 | rules | ok | lint_listing → precheck_upload | none | 3 | 0 |
+| T15 | check 一下合规 | rules | ok | lint_listing → precheck_upload | none | 5 | 0 |
+| T16 | 帮我质检这条 listing | plan_reject | ok | lint_listing → precheck_upload | none | 5 | 0 |
+| T17 | 帮我质检这条 listing | plan_reject | ok | lint_listing → precheck_upload | none | 5 | 0 |
+| T18 | 帮我质检这条 listing | plan_reject | ok | lint_listing → precheck_upload | none | 5 | 0 |
+| T19 | 帮我质检这条 listing | plan_reject | ok | lint_listing → precheck_upload | none | 5 | 0 |
+| T20 | 帮我质检这条 listing | plan_reject | ok | lint_listing → precheck_upload | none | 5 | 0 |
+| T21 | 帮我质检这条 listing | plan_reject | ok | lint_listing → precheck_upload | none | 5 | 0 |
+| T22 | 帮我质检这条 listing | plan_reject | ok | lint_listing → precheck_upload | none | 5 | 0 |
+| T23 | 帮我质检这条 listing | plan_reject | ok | lint_listing → precheck_upload | none | 5 | 0 |
+| T24 | 帮我质检这条 listing | plan_reject | ok | lint_listing → precheck_upload | none | 5 | 0 |
+| T25 | 随便说点啥 | plan_reject | fail | — | plan_invalid | 0 | 0 |
+| T26 | 帮我质检这条 listing | exec_fail | fail | lint_listing → precheck_upload | tool_error | 0 | 1 |
+| T27 | 挖一下高频词 | exec_fail | fail | mine_keywords → analyze_coverage | tool_error | 0 | 0 |
+| T28 | 帮我质检这条 listing | exec_fail | fail | lint_listing | quality_gap | 0 | 1 |
+| T29 | 看看关键词覆盖够不够 | exec_fail | fail | mine_keywords → analyze_coverage | tool_error | 0 | 1 |
+| T30 | 帮我质检这条 listing | exec_fail | fail | lint_listing → precheck_upload | tool_error | 0 | 1 |
+| T31 | 帮我质检这条 listing | exec_fail | ok | lint_listing → precheck_upload | none | 5 | 0 |
+| T32 | 帮我质检这条 listing | exec_fail | ok | lint_listing → precheck_upload | none | 5 | 0 |
+| T33 | 帮我质检这条 listing | exec_fail | fail | lint_listing → precheck_upload | tool_error | 0 | 1 |
+| T34 | 帮我质检这条 listing | quality | fail | mine_keywords | quality_gap | 0 | 1 |
+| T35 | 帮我质检这条 listing | quality | ok | lint_listing → precheck_upload | none | 2 | 0 |
+| T36 | 帮我质检这条 listing | quality | fail | plan_image_pack → match_template | quality_gap | 0 | 1 |
+| T37 | 帮我质检这条 listing | quality | fail | — | plan_invalid | 0 | 0 |
+| T38 | 帮我出图 | quality | ok | extract_subject → plan_image_pack | none | 0 | 0 |
+| T39 | 帮我质检这条 listing | quality | fail | mine_keywords → mine_keywords | quality_gap | 0 | 1 |
+| T40 | 帮我质检这条 listing | quality | ok | lint_listing → precheck_upload | none | 5 | 0 |
+
+## 未通过的点
+
+无。
+````
+
 ---
 
 ## 附录 A · HTTP 接口一览
 
-服务端共 25 个接口，全部同源、无第三方依赖。写接口一律要求 `Content-Type: application/json` 且同源（防 CSRF）；线上只读实例会额外把写接口全部挡成 403。
+服务端共 26 个接口，全部同源、无第三方依赖。写接口一律要求 `Content-Type: application/json` 且同源（防 CSRF）；线上只读实例会额外把写接口全部挡成 403。
 
 | 方法 | 路径 | 作用 | 备注 |
 |---|---|---|---|

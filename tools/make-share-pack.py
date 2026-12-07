@@ -59,7 +59,10 @@ CODE_FILES = ["index.html", "server.mjs", "server-public.mjs", "package.json", "
               "data/keywords/roots.json"]
 # `mcp/` 必须进包：它存在的全部意义就是「别人拉下来就能接」。少一个 clients/*.json，
 # 收件人就得自己猜路径往哪儿写 —— 那正是这个目录要消除的成本。
-CODE_DIRS = ["assets", "mcp", "examples", "docs", ".github", "tools/fixtures"]
+# `agent/` 必须进包：server.mjs 在模块顶层就 import 它，
+# 少一个文件整站起不来（不是"功能少一块"，是"打开就报错"）。
+# 这一条是打包脚本自己的端到端检查抓出来的 —— 它真的会去解析 import 并逐个查在不在包里。
+CODE_DIRS = ["assets", "agent", "mcp", "examples", "docs", ".github", "tools/fixtures"]
 TOOL_FILES = [
     "tools/build-templates.mjs",
     "tools/selftest.mjs",
@@ -70,10 +73,16 @@ TOOL_FILES = [
     # 少 collect-keywords.mjs，`npm run collect:keywords` 与 Actions 工作流就都是死链。
     "tools/collect-keywords.mjs",
     "tools/keywords-selftest.mjs",
+    # Agent 层自检：`npm run test:agent` 指的就是它，不进包就是死链。
+    "tools/agent-selftest.mjs",
+    # 离线评测：`npm run eval:agent`。金标在 tools/fixtures/ 里（CODE_DIRS 已含）。
+    "tools/agent-eval.mjs",
     # 🔴 三套自检都 `import "./assert-count.mjs"`，并读 expected-counts.json。
     #    这两个少一个，包里的自检一跑就 ERR_MODULE_NOT_FOUND —— 而收件人第一步就是跑自检。
     "tools/assert-count.mjs",
     "tools/expected-counts.json",
+    # 成图后处理脚本：server.mjs 出图后调用，缺了它所有图都会进「待复核」。
+    "tools/postprocess_image.py",
     "tools/_export-sources.mjs",
     "tools/_export-details.mjs",
     "tools/_sync-details-doc.mjs",

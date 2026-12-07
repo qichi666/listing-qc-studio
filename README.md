@@ -513,7 +513,7 @@ node tools/collect-keywords.mjs --site com --pages 2 --delay 1100 --deep 30 --ma
 
 ## 三、页面结构
 
-单页 8 视图，左侧栏分三组（创作 / Listing / 系统），视图间用 `data-view` 路由，无路由库。
+单页 5 视图，左侧栏分三组（工作台 / 数据 / 系统），视图间用 `data-view` 路由，无路由库。模板面板、素材抽屉、产出 tab 都是视图内的子状态，不再单独占入口。
 
 ```
 ┌─────────────────┬───────────────────────────────────────────────┐
@@ -546,7 +546,7 @@ node tools/collect-keywords.mjs --site com --pages 2 --delay 1100 --deep 30 --ma
 > 侧栏图标是**内联描边 SVG**（viewBox 24 / 描边 1.75 / `currentColor` / 20px），**全项目零 emoji 图标**
 > —— 自检第 24 节专门锁这条。上图用文字代替图标，别读成"界面上有 emoji"。
 > 「Rufus 信息架构检查」（⑥）与「竞品榜单抓取 → 文案提示词」（⑦）都**刻意挂在「文案与质检」视图内，不新增导航视图**。
-> 第 8 个视图「本周词库」是为词库闭环新增的一等页面；这轮又加的覆盖度体检 / 版本对比 / ASIN 变动 / 站点 / 词根 / 导出
+> 「词库」是为词库闭环保留的一等页面（合并窗口后仍独立）；这轮又加的覆盖度体检 / 版本对比 / ASIN 变动 / 站点 / 词根 / 导出
 > **全部收进它的默认收起折叠区**，不再加第 9 个视图 —— 自检里有断言钉死这两条（视图恰好 8 个、折叠区默认收起）。
 
 **创作台的三种消息气泡**（对齐参考项目的 `dispatch` 协议）：
@@ -588,6 +588,14 @@ node tools/collect-keywords.mjs --site com --pages 2 --delay 1100 --deep 30 --ma
     /api/upload  自写 multipart  /api/blob    前缀白名单防 SSRF
     /api/image   生图双模式适配   /api/vision  识图（失败会响亮降级）
     /api/llm     chat 代理       /api/chat    SSE 编排
+    /api/agent/run     规划 → 执行，一次返回结构化结果（无模型时走规则计划）
+    /api/agent/stream  同上但逐事件 SSE；断线按 Last-Event-ID 只补未收到的事件，不重跑
+    /api/agent/history  最近运行记录（只读；设置页的「Agent 运行轨迹」卡用它）
+    ⤷ agent/（10 文件 / 2,090 行）
+        registry 白名单 + 参数校验 + 计时   ·  planner DAG 校验 + 规则兜底
+        executor 重试 / 同类降级 / 有下游不降级 ·  critic 任务级 rubric + 修复动作
+        loop 规划→执行→评审→最多一次重规划  ·  memory 三库（run/session/pref）
+        runlog SSE 事件日志（断线续传不重跑）
     /api/library 图片库清单/打包(?zip=1)/删除（路径白名单校验）
     /api/competitor/{categories,bestsellers,subs}  竞品榜单实时抓取（8 站主机硬白名单 + 10 分钟缓存）
     ⤷ zip.js（零依赖 ZIP 打包器，只在服务端用）
@@ -641,7 +649,7 @@ auditPlan(plan);  // → [] 表示 14 张全部通过 9 条硬约束
 ```
 跨境Listing优化工作台/
 ├── index.html                 单页外壳（8 视图 DOM）
-├── server.mjs                 零依赖本地服务（25 个接口：健康 / 配置 / 配置自检 / 上传 / 图片读取 / 图片库 / 关键词库 / 词根覆盖层 2 个 / CSV 导出 / 生图 / 视觉 / 通用模型 / 对话 / 历史快照 2 个 / 抠图代理 1 个 / 竞品抓取 3 个 / 外部数据源 5 个）
+├── server.mjs                 零依赖本地服务（26 个接口：健康 / 配置 / 配置自检 / 上传 / 图片读取 / 图片库 / 关键词库 / 词根覆盖层 2 个 / CSV 导出 / 生图 / 视觉 / 通用模型 / 对话 / 历史快照 2 个 / 抠图代理 1 个 / 竞品抓取 3 个 / 外部数据源 5 个）
 ├── package.json               零依赖
 ├── .env.example               图片/对话 API 配置样例
 ├── assets/
@@ -685,13 +693,13 @@ auditPlan(plan);  // → [] 表示 14 张全部通过 9 条硬约束
 └── tools/
     ├── build-templates.mjs    从参考仓生成 templates.js
     ├── collect-keywords.mjs   🗓️ 每周采集器（词根 → 搜索建议 → 榜单 ASIN；有节流、失败不覆盖、预算不足会说）
-    ├── selftest.mjs           649 条断言 / 52 个测试节（口径 = section() 调用数）
+    ├── selftest.mjs           661 条断言 / 52 个测试节（口径 = section() 调用数）
     ├── verify-server.mjs      272 条断言（起真服务做安全回归）
-    ├── browser-selftest.mjs   202 条断言（真起无头浏览器，零依赖 CDP；其中一节真去抓一次榜单，允许失败但不许假装成功）
+    ├── browser-selftest.mjs   203 条断言（真起无头浏览器，零依赖 CDP；其中一节真去抓一次榜单，允许失败但不许假装成功）
     ├── mcp-selftest.mjs       248 条断言（真起 MCP 进程灌 JSON-RPC；验 stdout 纯度 / 工具契约 / 配置可用性 / 回环 HTTP 四道门 / data 未变）
     ├── keywords-selftest.mjs  136 条断言（词根表与覆盖层 / 合并口径 / ASIN 字段对齐 / 陈旧判定 / 采集器实跑 dry-run / 历史投影 / 两期对比）
     ├── fixtures/keywords/     自检用**假数据**（`_fixture` 字段已标明；ASIN 形如 B0FIX00001）
-    ├── expected-counts.json   五套断言数基线 + assert-count.mjs 守卫「只增不减」
+    ├── expected-counts.json   六套断言数基线 + assert-count.mjs 守卫「只增不减」
     ├── check-doc-numbers.py   文档数字与代码对账（47 项）
     ├── make-share-pack.py     分享包打包（端到端不合格则非 0 退出）
     ├── export-guide-html.mjs  《功能详细介绍》md → 单文件 html（复用 assets/md.js）
@@ -728,29 +736,30 @@ auditPlan(plan);  // → [] 表示 14 张全部通过 9 条硬约束
 ## 六、自检（这个项目的主张，必须能被机器证明）
 
 ```bash
-npm test                          # 纯函数 + 源码级断言（649 条，不起服务）
-npm run test:server               # 起真服务做安全回归（297 条）
-npm run test:browser              # 真起无头浏览器跑端到端（202 条）
+npm test                          # 纯函数 + 源码级断言（661 条，不起服务）
+npm run test:server               # 起真服务做安全回归（330 条）
+npm run test:browser              # 真起无头浏览器跑端到端（203 条）
 npm run test:mcp                  # 真起 MCP 进程灌 JSON-RPC（248 条）
 npm run test:keywords             # 词库与采集器（136 条，dry-run 到临时目录）
-npm run test:all                  # 五套顺序跑（含 mcp / keywords）
+npm run test:all                  # 六套顺序跑（含 mcp / keywords / agent）
 ```
 
 > ⚠️ 三套**必须顺序跑、不许并行**：它们都会往 `tools/` 写各自的报告，
 > 并行时另一套开头的"数据快照"会把对方的报告当成数据变动，从而**随机报假 FAIL**。
-> `test:all` 现在**跑满五套**（2026-11-08 补齐，原来漏了 mcp / keywords 共 384 条）；
-> 但下面「三套合计」这个口径保持不变 —— 它是三个**产品级**套件的合计，另两套单列。
+> `test:all` 现在**跑满六套**（2026-11-08 补齐 mcp / keywords，2026-12-06 补 agent 层）；
+> 但下面「三套合计」这个口径保持不变 —— 它是三个**产品级**套件的合计，另三套单列。
 
 **三套，共 1148 条断言，全部通过**：
 
-- `npm test` → **649 条 / 52 个测试节**（纯函数与源码级断言，不起服务；节数口径 = `section()` 调用数）
-- `npm run test:server` → **297 条**（真起一个 server.mjs，真发请求，含图片库清单/打包/删除、**竞品抓取接口的参数白名单**、**关键词库"没有快照"必须 200 + ok:false**）
-- `npm run test:browser` → **202 条**（真起一个无头 Edge/Chrome，用内置 `WebSocket` 直连 CDP，**零依赖**）
+- `npm test` → **661 条 / 52 个测试节**（纯函数与源码级断言，不起服务；节数口径 = `section()` 调用数）
+- `npm run test:server` → **330 条**（真起一个 server.mjs，真发请求，含图片库清单/打包/删除、**竞品抓取接口的参数白名单**、**关键词库"没有快照"必须 200 + ok:false**）
+- `npm run test:browser` → **203 条**（真起一个无头 Edge/Chrome，用内置 `WebSocket` 直连 CDP，**零依赖**）
 
-另有两套**单列**（不并入上面的合计）：
+另有三套**单列**（不并入上面的合计）：
 
 - `npm run test:mcp` → **248 条**（MCP 协议往返：stdout 纯度、8 个工具契约、6 份配置可用性、`data/` 未被写）
 - `npm run test:keywords` → **136 条**（词根种子表、快照合并口径、ASIN 字段对齐、陈旧三态、**采集器 dry-run 实跑**、失败不覆盖）
+- `npm run test:agent` → **247 条**（Agent 层：白名单含原型链攻击、参数校验不做类型强转、**`cost_ms` 是 registry 测量值而非工具自述**、证据无 `source` 必须剔除、跨等价类降级必须被拒、**计划校验（幻觉工具名/成环/超步数/反问非终点）**、**执行器的重试与「有下游就不降级」**、**SSE 事件日志的 seq 单调与有上限**）
 
 > **为什么必须有第三套**：源码里写了 `$("#btn").onclick = …`，不代表点击真的有效；
 > 更关键的是 —— 「`file://` 打开时整个应用一行 JS 都不跑」这件事，**任何源码级断言都查不出来**
@@ -809,7 +818,7 @@ cp .env.example .env.local          # 填 IMG_BASE_URL / IMG_MODEL / IMG_API_KEY
 node tools/build-templates.mjs
 
 # 4. 跑自检
-npm run test:all                    # 649+297+202+248+136 = 1532 条断言（五套，必须顺序跑，别并行）
+npm run test:all                    # 661+330+219+248+136+247 = 1841 条断言（六套，必须顺序跑，别并行）
 ```
 
 > 🔴 **不要双击 `index.html`。**
@@ -848,7 +857,7 @@ npm run test:all                    # 649+297+202+248+136 = 1532 条断言（五
 23. **`/s?k=` 关键词搜索路径刻意不提供** —— 原工具走 Python `scrapling` 子进程，搬进来会给这个零依赖项目引入 Python 运行时依赖，且原代码注释自述该路径**已被亚马逊 503 封锁**。所以只有公开榜单页这一条通道，界面上写明，不假装"什么都能抓"。
 24. **语种支持是不对称的** —— 停用词/词频有 7 套（en/de/fr/es/it/nl/ja），但**利益词表（C3）与 Prompt 输出只有 zh/en**。日/德/法等的五点会被标成「跳过·未判定」，不拿英文词表硬套。纯汉字日文标题仍会被判成中文（无法区分，写明的边界）。
 25. **「主图禁 AI」与「AI 图打 XMP 标」是「待核实」** —— 前者是两条官方要求（主图须摄影作品、须如实代表商品）的**合并推论**，后者来自 IPTC/C2PA 规范；亚马逊是否强校验**没拿到官方原文**。所以它们出现在「交付前核对」里，不出现在「平台规定」里。
-26. **`docs/测试盲区清单.md` 是这份 README 的配套** —— 1532 条断言全绿只说明"这些具体行为没坏"，**不说明规则符合平台规则**、也不说明在别人的网络/浏览器/数据下成立。哪些没测、哪些刻意不测，都在那份清单里。
+26. **`docs/测试盲区清单.md` 是这份 README 的配套** —— 1841 条断言全绿只说明"这些具体行为没坏"，**不说明规则符合平台规则**、也不说明在别人的网络/浏览器/数据下成立。哪些没测、哪些刻意不测，都在那份清单里。
 27. **MCP 里没有"数据源"，只有"判断"和"一份本地快照"** —— 本 server 自身仍然不提供搜索量、ABA 排行（那需要账号级 Token，无法随代码分发）。**但工作台界面里可以自己接**：填自己的第三方密钥后，数据会作为「外部词表」出现在本周词库页，并和本地词库做交集；那份数据落在 `data/external/`（不进分享包），MCP 的八个工具不会因此多出数据源。唯一的 `keyword_snapshot` 读的是本仓库 `data/keywords/latest.json`，所以**只有拿到这份快照的机器上才查得到**；没有快照时它返回 `ok:false` 并说明怎么生成，不报工具错误。
 28. **`amazon_suggest` 返回的是"建议词"，不是"搜索量"** —— 只说明"有人这么打字"，不说明有多少人搜。另外除 US、DE 外的站点参数**没有实测过**（`verifiedMarket: false`），返回空时工具会明说"分不清是没词还是参数没对上"，别当成"没人搜"。
 29. **MCP 的判断与界面里的判断是同一份代码，不是两套** —— 八个工具全是现有函数的薄封装。所以界面上的已知边界（例如 C3 只认中英、覆盖度不是排名）在 MCP 里**一模一样**，不会因为换了个入口就变准。
@@ -906,7 +915,7 @@ defaults / variants / category_tips / examples / anti_ai_tips / supports_image_r
 - 28 条 Listing 质检规则及其 `why` / `source` 可追溯结构，含逐条来自官方页面的合规词表
 - 转化驱动力诊断、品类识别、颜色 hex 化（含单字色词防误伤规则）
 - 亚马逊选择器表与书签脚本方案
-- 服务端/浏览器端共用同一套编排的架构，与 1532 条断言的自检体系
+- 服务端/浏览器端共用同一套编排的架构，与 1841 条断言的自检体系
 
 > 一句话：**模板可以换，这套"怎么把规则变成能证明的东西"的做法是本文档作者的。**
 

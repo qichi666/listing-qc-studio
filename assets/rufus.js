@@ -312,21 +312,22 @@ function summarize(results) {
     b.miss = b.hit;                 // 未覆盖
   }
   const hitP = hit.filter((r) => r.level === "P").length;
-  const checked = results.length - results.filter((r) => r.status === "跳过").length;
+  const skipped = results.filter((r) => r.status === "跳过").length;
+  const errored = results.filter((r) => r.status === "异常").length;
+  const checked = results.length - skipped - errored;
+  /* 🔴 未判定条数必须进结论（2026-12-07 修，口径与 listing.js 一字不差）：
+   * 缺陷形态是「7 条里 6 条跳过、只判了 1 条，结论照样写全部通过」—— 系统在说假话。 */
+  const unjudged = skipped + errored;
+  const tail = unjudged ? `（另有 ${unjudged} 条未判定：跳过 ${skipped}${errored ? ` / 异常 ${errored}` : ""}，不计入通过）` : "";
+  const verdict = hitP ? "存在硬规则命中，发布前必须修改"
+    : hit.length ? "硬规则全过，软规则有可优化项"
+      : checked === 0 ? "无可检查项：全部跳过（请先填文案，或选择产品类型）"
+        : unjudged ? `已判定的 ${checked} 条全部通过` : "全部通过";
   return {
-    total: results.length,
-    hit: hit.length,
-    hitP,
+    total: results.length, hit: hit.length, hitP,
     hitC: hit.filter((r) => r.level === "C").length,
-    skipped: results.filter((r) => r.status === "跳过").length,
-    byGroup,
-    conclusion: hitP
-      ? "存在硬规则命中，发布前必须修改"
-      : hit.length
-        ? "硬规则全过，软规则有可优化项"
-        : checked === 0
-          ? "无可检查项：全部跳过（请先填文案，或选择产品类型）"
-          : "全部通过",
+    skipped, errored, checked, byGroup,
+    conclusion: verdict + tail,
   };
 }
 
@@ -344,7 +345,8 @@ export function lintRufus(listing = {}, ctx = {}) {
       try {
         out = r.test(listing, ctx) || {};
       } catch (e) {
-        out = { status: "跳过", detail: `规则执行异常：${e.message}` };
+        // 🔴 规则崩了 = 这条**没判出来**，不许混进「跳过」（跳过是"前提不足"，异常是"工具自己坏了"）。
+        out = { status: "异常", detail: `规则执行异常：${e.message}` };
       }
     }
     const status = out.status || (out.hit ? "命中" : "通过");

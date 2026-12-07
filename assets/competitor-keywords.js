@@ -345,15 +345,34 @@ export function detectCatSlug(q) {
 
 /**
  * 按建议分档把关键词排成几组，供提示词组装使用。
- * @returns {{must:string[], mid:string[], tail:string[], backend:string[]}}
+ *
+ * 🔴 第五桶 `avoid`（C5 路径③）：原来 `else backend.push(r.term)` 把**三种不同语义**
+ *    混进一个桶 ——
+ *      '放五点/后台词'（值得放）、'差异化长尾，可放后台词'（可以放）、
+ *      '低优先，可不加'（**明确不建议放**）。
+ *    混在一起的直接后果：后台词额度 250 字节是**硬上限**，
+ *    而"低优先，可不加"的词照样被塞进去，把真正该放的词挤出去。
+ *    拆出独立一桶之后，"我建议不用哪些词"有了明确落点。
+ *
+ * 🔴 向后兼容：原 4 个键 `must` / `mid` / `tail` / `backend` 的**键名与结构不变**；
+ *    只是把 '低优先，可不加' 从 `backend` **移出**（它本来就不属于"建议放后台词"）。
+ *    已核对：`assets/app.js` 与 `mcp/server.mjs` **都没有**消费 `groupByAdvice` 的
+ *    `backend` 桶（该函数目前只有本文件内的定义，没有调用方），所以这次语义修正
+ *    不会影响任何现有调用方，也不需要保留旧内容当兼容层。
+ *
+ * 🔴 `advice` 的**取值集合不变**（不新增/不改写中文文案）—— 那是既有契约，
+ *    这里只做分桶，不改生产端。
+ *
+ * @returns {{must:string[], mid:string[], tail:string[], backend:string[], avoid:string[]}}
  */
 export function groupByAdvice(rows) {
-  const must = [], mid = [], tail = [], backend = [];
+  const must = [], mid = [], tail = [], backend = [], avoid = [];
   for (const r of rows || []) {
     if (r.advice === '必埋标题前段') must.push(r.term);
     else if (r.advice === '放标题中后段') mid.push(r.term);
     else if (r.advice === '标题或五点，作补充') tail.push(r.term);
+    else if (r.advice === '低优先，可不加') avoid.push(r.term);
     else backend.push(r.term);
   }
-  return { must, mid, tail, backend };
+  return { must, mid, tail, backend, avoid };
 }

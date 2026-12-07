@@ -16,6 +16,7 @@
  */
 import { spawn } from "node:child_process";
 import http from "node:http";
+import net from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,8 +29,34 @@ import { inspectZip } from "../assets/zip.js";
 // 站点/类目清单只从模块读，不在本脚本里写第二份数字 —— 否则改了模块这里不报错
 import { SITE_CODES, CATS, SITES, DEFAULT_SITE } from "../assets/bestsellers.js";
 
+// 🔴 回归里关掉 429 退避重试：让"上游被调了几次"可数，也省掉每次 1.2s 的等待。
+process.env.UPSTREAM_RETRY = "0";
 const HERE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PORT = 8791;
+// 🔴 端口预检：本套件会起好几个临时服务（PORT、PORT+4、PORT+5、PORT+6、PORT+9、PORT+11、PORT+13、PORT+15）。
+//    只要其中一个被别人占了（上一轮遗留的无头浏览器最常见），请求就会打到**那个**服务上，
+//    拿到 404 之类的假红 —— 看着像代码坏了，其实是环境问题。
+//    所以开跑前先逐个探一遍，占用就直接退出并说清是谁的锅，不让假红混进结果里。
+const USED_PORTS = [PORT, PORT + 1, PORT + 4, PORT + 5, PORT + 6, PORT + 9, PORT + 11, PORT + 13, PORT + 15,
+  PORT + 17, PORT + 18, PORT + 19, PORT + 21];
+async function portBusy(p) {
+  return new Promise((resolve) => {
+    const s = net.createServer();
+    s.once("error", () => resolve(true));
+    s.once("listening", () => s.close(() => resolve(false)));
+    s.listen(p, "127.0.0.1");
+  });
+}
+{
+  const busy = [];
+  for (const p of USED_PORTS) if (await portBusy(p)) busy.push(p);
+  if (busy.length) {
+    console.error(`✗ 端口被占用：${busy.join("、")}（本套件需要这些端口）。`);
+    console.error("  多半是上一轮残留的进程（无头浏览器 / 临时服务）。先把它关掉再跑。");
+    console.error("  Windows: netstat -ano | findstr :8791 然后 taskkill /PID <pid> /F");
+    process.exit(2);
+  }
+}
 const ENV_LOCAL = path.join(HERE, ".env.local");
 // 🔴 第 5 节要往"图片库目录"里写一个临时图再删掉。那目录默认是用户的 data/gen
 //    （真实生图结果）。所以整块重定向到临时目录：本脚本从头到尾不碰用户真实数据，
@@ -488,7 +515,9 @@ try {
     const hj = await (await rq("/api/health")).json();
     ck("health 明确回报 readonly:true（界面据此先说不可用）", hj.capabilities?.readonly === true, JSON.stringify(hj.capabilities));
 
-    for (const [m, p] of [["POST", "/api/config"], ["POST", "/api/upload"], ["POST", "/api/image"], ["POST", "/api/vision"], ["POST", "/api/llm"]]) {
+    for (const [m, p] of [["POST", "/api/config"], ["POST", "/api/upload"], ["POST", "/api/image"], ["POST", "/api/vision"], ["POST", "/api/llm"],
+                          // Agent 路由会调模型（花额度）与出网抓榜单，演示版一律关
+                          ["POST", "/api/agent/run"], ["POST", "/api/agent/stream"]]) {
       const r = await rq(p, m, {});
       ck(`${m} ${p} → 403`, r.status === 403, `status=${r.status}`);
     }
@@ -652,8 +681,17 @@ try {
    * 这里真起一个"慢上游"，客户端中途 destroy，看上游连接是否被掐断。
    */
   console.log("\n7. 断连取消：客户端断开 → 上游请求被中止");
-  const MOCK_PORT = PORT + 2;
-  const APP_PORT = PORT + 3;
+  // 🔴 端口别写死成 PORT+2 / PORT+3。本机浏览器（Edge 会占 8794）或上一次没退干净的
+  //    node 进程占住端口时，server.mjs 启动即 EADDRINUSE 退出，请求变成 404，
+  //    于是这里报「上游没被调用」—— 看起来像代码坏了，其实只是端口被占。
+  //    改成先向系统要两个空闲端口，这类假红就再也不会出现。
+  const freePort = () => new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); });
+  });
+  const MOCK_PORT = await freePort();
+  const APP_PORT = await freePort();
   let upstreamStarted = false;
   let upstreamAborted = false;
   const mock = http.createServer((req, res) => {
@@ -753,6 +791,14 @@ try {
   // 后缀骗人但内容是真的：必须按内容落盘成 .png（不是按 filename 的 .jpg）
   const rMismatch = await uploadFile(PNG_1X1, "image/jpeg", "lying.jpg");
   ck("文件名/声明类型与内容不符时，以内容为准（落盘 .png）", rMismatch.status === 200 && /\.png$/.test(String(rMismatch.body.key || "")), String(rMismatch.body.key || ""));
+
+  /* 🔴 2026-12-07 修：filename 在 `Content-Disposition: form-data; name="file"; filename="x.png"` 里，
+   *    不是独立一行 `filename:`。原来用 headerValue(headers,"filename") 永远取不到，
+   *    originalName 恒为 "upload" —— 界面上传的图全都叫 "upload"。 */
+  const rNamed = await uploadFile(PNG_1X1, "image/png", "my product shot.png");
+  ck("originalName 保留用户原始文件名（不是恒为 upload）", rNamed.body.originalName === "my product shot.png", String(rNamed.body.originalName));
+  const rTrav = await uploadFile(PNG_1X1, "image/png", "../../etc/passwd.png");
+  ck("originalName 去掉路径，只留基名（不带 ../）", rTrav.body.originalName === "passwd.png", String(rTrav.body.originalName));
 
   /* ── 8b. IP 钉死：关闭 DNS rebinding 的 TOCTOU 窗口 ────────────────
    * 原来的漏洞：assertPublicUrl 解析一次判内网，fetch 再解析一次才连 ——
@@ -1153,6 +1199,14 @@ console.log("\n11c. AI 能力未配置 → 400 not-configured（不是 500） / 
     ck("带可执行的 hint（说清去哪配、不配也不影响本地规则）",
       typeof llmBody.hint === "string" && llmBody.hint.length > 10 && /不影响/.test(llmBody.hint), String(llmBody.hint));
 
+    // 🔴 2026-12-07：字段名写成 prompt（不是 user）时，原来会一路打到上游，
+    //    拿回智谱的「未正常接收到 prompt 参数」—— 把"你参数写错了"伪装成"服务商挂了"，还白烧一次额度。
+    const llmBad = await post12("/api/llm", { prompt: "hi" });
+    const llmBadBody = await llmBad.json();
+    ck("🔴 /api/llm 缺 user 字段 → 400 bad-request（不出网、不烧额度）",
+      llmBad.status === 400 && llmBadBody.code === "bad-request", `${llmBad.status} ${JSON.stringify(llmBadBody).slice(0, 160)}`);
+    ck("报错点名了正确字段名（user，不是 prompt）", /user/.test(String(llmBadBody.error || "")), String(llmBadBody.error));
+
     const vis = await post12("/api/vision", { imageKey: "gen/probe.png" });
     const visBody = await vis.json();
     ck("POST /api/vision 未配置 → 400 + not-configured（识图与出图共用同一套配置）",
@@ -1177,7 +1231,9 @@ console.log("\n11c. AI 能力未配置 → 400 not-configured（不是 500） / 
     cwd: HERE,
     env: { ...process.env, PORT: String(P13), HOST: "127.0.0.1",
       LISTING_DATA: dir13, LISTING_KEYWORDS: path.join(dir13, "keywords"), LISTING_ENV_DIR: dir13,
-      CHAT_BASE_URL: `http://127.0.0.1:${P13 + 1}`, CHAT_MODEL: "stub-model", CHAT_API_KEY: "stub-key" },
+      CHAT_BASE_URL: `http://127.0.0.1:${P13 + 1}`, CHAT_MODEL: "stub-model", CHAT_API_KEY: "stub-key",
+      // 🔴 出图与识图也指到同一个桩：三处"调上游"的接口必须同一套错误语义。
+      IMG_BASE_URL: `http://127.0.0.1:${P13 + 1}`, IMG_API_KEY: "stub-key", IMG_MODEL: "glm-image" },
     stdio: "ignore",
   });
   const stub2 = http.createServer((req, res) => {
@@ -1195,11 +1251,445 @@ console.log("\n11c. AI 能力未配置 → 400 not-configured（不是 500） / 
       r.status === 502 && b.code === "upstream", `status=${r.status} ${JSON.stringify(b).slice(0, 160)}`);
     ck("502 的 error 里保留上游状态码（排查时要看得见 401，不能只说「调用失败」）",
       /HTTP 401/.test(String(b.error)), String(b.error).slice(0, 120));
+
+    // 🔴 出图走的是同一条"调上游"的路，语义必须一模一样。
+    //    （2026-12-07 实测发现的缺陷：/api/image 上游 401 原来回的是**没有 code 的 500**。）
+    const img = await fetch(`http://127.0.0.1:${P13}/api/image`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "a mug" }),
+    });
+    const ib = await img.json().catch(() => ({}));
+    ck("🔴 POST /api/image 上游 401 → 502 + code=upstream（与 /api/llm 同一语义，不能是 500）",
+      img.status === 502 && ib.code === "upstream" && ib.ok === false,
+      `status=${img.status} ${JSON.stringify(ib).slice(0, 160)}`);
+    ck("/api/image 的 502 里也保留上游状态码（能看见 401 才排得清）",
+      /HTTP 401/.test(String(ib.error)), String(ib.error).slice(0, 120));
   } finally {
     srv13.kill();
     await new Promise((r) => setTimeout(r, 250));
     stub2.close();
     try { fs.rmSync(dir13, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+
+  /* ── 11d. 网络层失败也是上游挂了 → 502 upstream（不是本站 500）─────────
+   * 🔴 这一类是以前**完全漏掉**的：fetch 直接抛（DNS 失败 / 拒绝连接 / 超时）时，
+   *    错误是裸 Error，一冒到最外层就变成 500 —— 本站替上游背了锅，
+   *    监控会误告警本站，调用方也会无脑重试（重试也没用，域名就是连不上）。
+   *    这里用"指向一个没人监听的端口"构造连不上的场景。
+   */
+  console.log("\n11d. 上游连不上 → 502 + code=upstream（网络层失败也不能报 500）");
+  {
+    const P15 = PORT + 15;
+    const dir15 = fs.mkdtempSync(path.join(os.tmpdir(), "clx-verify-net-"));
+    fs.mkdirSync(path.join(dir15, "gen"), { recursive: true });
+    const PNG_1X1 = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    fs.writeFileSync(path.join(dir15, "gen", "probe.png"), PNG_1X1);
+    // P15 + 9 端口故意没人监听 → ECONNREFUSED
+    const srv15 = spawn(process.execPath, [path.join(HERE, "server.mjs")], {
+      cwd: HERE,
+      env: { ...process.env, PORT: String(P15), HOST: "127.0.0.1",
+        LISTING_DATA: dir15, LISTING_KEYWORDS: path.join(dir15, "keywords"), LISTING_ENV_DIR: dir15,
+        CHAT_BASE_URL: `http://127.0.0.1:${P15 + 9}`, CHAT_MODEL: "stub-model", CHAT_API_KEY: "stub-key",
+        IMG_BASE_URL: `http://127.0.0.1:${P15 + 9}`, IMG_API_KEY: "stub-key", IMG_MODEL: "glm-image" },
+      stdio: "ignore",
+    });
+    try {
+      await new Promise((r) => setTimeout(r, 1400));
+      const post15 = (p, body) => fetch(`http://127.0.0.1:${P15}${p}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+
+      for (const [name, p, body] of [
+        ["/api/image", "/api/image", { prompt: "a mug" }],
+        ["/api/llm", "/api/llm", { user: "hi" }],
+        ["/api/vision", "/api/vision", { imageKey: "gen/probe.png" }],
+      ]) {
+        const r = await post15(p, body);
+        const b = await r.json().catch(() => ({}));
+        ck(`🔴 POST ${name} 连不上上游 → 502 + code=upstream（不是本站 500）`,
+          r.status === 502 && b.code === "upstream" && b.ok === false,
+          `status=${r.status} ${JSON.stringify(b).slice(0, 160)}`);
+        ck(`POST ${name} 的网络层失败文案说人话（不能只丢一句 fetch failed）`,
+          /上游请求失败/.test(String(b.error)), String(b.error).slice(0, 120));
+      }
+    } finally {
+      srv15.kill();
+      await new Promise((r) => setTimeout(r, 250));
+      try { fs.rmSync(dir15, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  }
+}
+
+/* ── 12. Agent 路由：规划 → 执行 → SSE（含断线续传）─────────────
+ * 这一节验的是**接线**，不是规划质量：规划逻辑的断言在 tools/agent-selftest.mjs。
+ * 这里只盯四件接线错了才会发生的事：
+ *   ① 没配模型也必须能跑（否则"本地优先"就是句空话）；
+ *   ② 规划失败是业务结果（200 + ok:false），不是 500；
+ *   ③ SSE 的 id 单调递增，断线重连**不重跑**（重跑 = 重复出网 + 重复花额度）；
+ *   ④ 只读演示版必须 403（已在第 6 节写门里覆盖）。
+ */
+console.log("\n12. Agent 路由：无模型也能跑 / 规划失败不 500 / SSE 续传不重跑");
+{
+  const P14 = PORT + 13;
+  const dir14 = fs.mkdtempSync(path.join(os.tmpdir(), "clx-verify-agent-"));
+  const srv14 = spawn(process.execPath, [path.join(HERE, "server.mjs")], {
+    cwd: HERE,
+    env: { ...process.env, PORT: String(P14), HOST: "127.0.0.1",
+      LISTING_DATA: dir14, LISTING_KEYWORDS: path.join(dir14, "keywords"),
+      LISTING_ENV_DIR: dir14,           // 空目录 → 一定没有模型
+      CHAT_BASE_URL: "", CHAT_API_KEY: "", CHAT_MODEL: "", IMG_BASE_URL: "", IMG_API_KEY: "", IMG_MODEL: "" },
+    stdio: "ignore",
+  });
+  const post14 = (p, body, extraHeaders = {}) => fetch(`http://127.0.0.1:${P14}${p}`, {
+    method: "POST", headers: { "content-type": "application/json", ...extraHeaders }, body: JSON.stringify(body),
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 1400));
+    const listing = { title: "Montessori Busy Board for Toddlers", bullets: ["sensory toy for kids"] };
+
+    const noGoal = await post14("/api/agent/run", {});
+    ck("POST /api/agent/run 缺 goal → 400（参数问题不是服务故障）", noGoal.status === 400, `status=${noGoal.status}`);
+
+    const run = await post14("/api/agent/run", { goal: "帮我质检这条 listing", ctx: { listing } });
+    const rb = await run.json().catch(() => ({}));
+    ck("🔴 没配模型也能出计划并跑完（规则兜底）", run.status === 200 && rb.ok === true, `status=${run.status} ${JSON.stringify(rb).slice(0, 200)}`);
+    ck("plan_source=rules 且写明为什么退规则", rb.plan_source === "rules" && /未配置模型/.test(String(rb.fallback_reason)), `${rb.plan_source} / ${rb.fallback_reason}`);
+    ck("计划里的两步都真跑了（不是只回一张计划就结束）",
+      Array.isArray(rb.steps) && rb.steps.length === 2 && rb.steps.every((s) => s.status === "ok"),
+      JSON.stringify(rb.steps?.map((s) => s.status)));
+    ck("结果带证据且每条都有 source", Array.isArray(rb.evidence) && rb.evidence.length > 0 && rb.evidence.every((e) => e.source), String(rb.evidence?.length));
+    ck("每步都有 cost_ms 测量值", rb.steps.every((s) => typeof s.cost_ms === "number"), JSON.stringify(rb.steps?.map((s) => s.cost_ms)));
+
+    const unknownIntent = await post14("/api/agent/run", { goal: "今天天气怎么样" });
+    const ub = await unknownIntent.json().catch(() => ({}));
+    ck("🔴 听不懂的需求 → 200 + ok:false + stage=plan（不是 500，也不是假装成功）",
+      unknownIntent.status === 200 && ub.ok === false && ub.stage === "plan",
+      `status=${unknownIntent.status} ${JSON.stringify(ub).slice(0, 160)}`);
+    ck("失败时给 problems 而不是空 error", Array.isArray(ub.problems) && ub.problems.length > 0, JSON.stringify(ub.problems));
+
+    // SSE：读全文再切事件
+    const sse = await post14("/api/agent/stream", { goal: "帮我质检这条 listing", runId: "vtest01", ctx: { listing } });
+    const raw = await sse.text();
+    const events = raw.split("\n\n").filter((x) => x.includes("data:")).map((chunk) => {
+      const idm = chunk.match(/^id: (\d+)/m);
+      const dm = chunk.match(/^data: (.+)$/m);
+      // 🔴 用 sse_id 而不是 id：步骤事件自己也带 id（步骤名），spread 会把 SSE 的序号覆盖掉
+      return { sse_id: Number(idm?.[1] || 0), ...JSON.parse(dm?.[1] || "{}") };
+    });
+    const types = events.map((e) => e.type);
+    ck("SSE Content-Type 是 text/event-stream", /text\/event-stream/.test(sse.headers.get("content-type") || ""), String(sse.headers.get("content-type")));
+    ck("事件序列：run_start → plan_ready → step_* → run_done",
+      types[0] === "run_start" && types[1] === "plan_ready" && types.at(-1) === "run_done", types.join(","));
+    ck("每个事件都带单调递增的 SSE id", events.every((e, i) => e.sse_id === i + 1), events.map((e) => e.sse_id).join(","));
+    ck("步骤事件成对出现（start 与 ok 数量相等）",
+      types.filter((t) => t === "step_start").length === types.filter((t) => t === "step_ok").length, types.join(","));
+
+    // 断线续传：只补发没收到的那几条
+    const resume = await post14("/api/agent/stream?last_event_id=3", { goal: "帮我质检这条 listing", runId: "vtest01", ctx: { listing } });
+    const raw2 = await resume.text();
+    const ev2 = raw2.split("\n\n").filter((x) => x.includes("data:")).map((chunk) => Number(chunk.match(/^id: (\d+)/m)?.[1] || 0));
+    ck("🔴 续传只补发 id>3 的事件（不重跑、不重发）", ev2.length > 0 && ev2.every((id) => id > 3), ev2.join(","));
+    ck("续传的条数比全量少（证明没有整段重放）", ev2.length < events.length, `${ev2.length} < ${events.length}`);
+    ck("续传补到最后一条即结束（run_done 收到过就不会再跑）", ev2.at(-1) === events.at(-1).sse_id, `${ev2.at(-1)} vs ${events.at(-1).sse_id}`);
+
+    // 记忆：跑过之后历史里要有这条（trace 面板靠它，也证明 data/agent 真的写对了地方）
+    const hist = await fetch(`http://127.0.0.1:${P14}/api/agent/history?limit=5`);
+    const hb = await hist.json().catch(() => ({}));
+    ck("GET /api/agent/history → 200 且是数组", hist.status === 200 && Array.isArray(hb.runs), `status=${hist.status} ${JSON.stringify(hb).slice(0, 120)}`);
+    ck("跑过的任务出现在历史里（记忆真的落盘了）", (hb.runs || []).some((r) => /质检/.test(r.goal || "")), JSON.stringify((hb.runs || []).map((r) => r.goal).slice(0, 3)));
+    ck("历史里不存产出内容（只留状态与耗时）", (hb.runs || []).every((r) => !("outputs" in r)), JSON.stringify(Object.keys((hb.runs || [])[0] || {})));
+    ck("记忆文件落在 LISTING_DATA 下（没写进项目真实 data/）", fs.existsSync(path.join(dir14, "agent", "memory.json")), path.join(dir14, "agent"));
+
+    // 多轮：带 answers 再跑一次，会话里应记两轮
+    const multi = await post14("/api/agent/run", { goal: "帮我质检这条 listing", ctx: { listing }, sessionId: "vsess1", answers: { choice: "蒙氏板" } });
+    const mb = await multi.json().catch(() => ({}));
+    ck("带 answers + sessionId 再跑 → 200 且成功", multi.status === 200 && mb.ok === true, `status=${multi.status} ${JSON.stringify(mb).slice(0, 160)}`);
+    ck("回包带 critique（界面能显示评审结论）", mb.critique && typeof mb.critique.ok === "boolean", JSON.stringify(mb.critique).slice(0, 120));
+    ck("回包带 replan_count（有界重规划可观测）", mb.replan_count === 0, String(mb.replan_count));
+
+    // 未知 runId：从头跑，而不是返回空（否则界面会永远转圈）
+    const fresh = await post14("/api/agent/stream?last_event_id=99", { goal: "帮我质检这条 listing", runId: "vtest99", ctx: { listing } });
+    const raw3 = await fresh.text();
+    ck("未知 runId + last_event_id → 从头跑（不是空响应）", raw3.includes("run_start"), raw3.slice(0, 120));
+  } finally {
+    srv14.kill();
+    await new Promise((r) => setTimeout(r, 250));
+    try { fs.rmSync(dir14, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
+/* ── 13. 图生图链路：FM-09 修复 / degraded 中性 / usage 成本三态 ────
+ * 🔴 这一节**真起服务 + 真发请求**，不 grep 源码 ——
+ *    FM-09 属于"看源码觉得没问题、跑起来才暴露"的那一类缺陷：
+ *    旧判定是 `imageKey && vision?.raw ? 走图生图 : 退回文生图`，
+ *    一眼看过去没毛病，可它意味着"识图一失败，参考图就被架空" ——
+ *    用户以为模型在改自己的产品，实际模型从零设计了一个新产品（最贵的一类失败）。
+ *    只有让识图**真的失败一次**，才看得出参考图有没有被架空。
+ *
+ * 🔴 为什么用本地桩上游：真连上游要花钱，而且"上游恰好失败"不可控、不可重复。
+ *    桩把"识图失败"变成一个**每次都能构造**的场景。
+ */
+console.log("\n13. 图生图链路：识图失败仍走图生图（FM-09）/ degraded 中性 / usage 成本三态");
+
+/** SSE 文本 → 事件数组（只取 data: 行，忽略 ping 与 [DONE]）。 */
+const parseSSE = (raw) => String(raw || "").split("\n")
+  .filter((l) => l.startsWith("data:"))
+  .map((l) => { try { return JSON.parse(l.slice(5).trim()); } catch { return null; } })
+  .filter((e) => e && typeof e === "object" && e.type && e.type !== "[DONE]");
+
+{
+  const P16 = PORT + 17;
+  const dir16 = fs.mkdtempSync(path.join(os.tmpdir(), "clx-verify-i2i-"));
+  fs.mkdirSync(path.join(dir16, "uploads"), { recursive: true });
+  fs.mkdirSync(path.join(dir16, "gen"), { recursive: true });
+  const PNG_1X1 = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  fs.writeFileSync(path.join(dir16, "uploads", "ref.png"), PNG_1X1);
+
+  // 桩上游：识图（/chat/completions）**故意失败**；出图（/images/generations）正常并记录收到的 Prompt。
+  const seen = { vision: 0, imagePayloads: [] };
+  const mock = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      if (req.url.includes("/chat/completions")) {
+        seen.vision++;
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "stub vision refuses" } }));
+        return;
+      }
+      if (req.url.includes("/images/generations")) {
+        try { seen.imagePayloads.push(JSON.parse(body || "{}")); } catch { seen.imagePayloads.push({}); }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ b64_json: PNG_1X1.toString("base64") }] }));
+        return;
+      }
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end("{}");
+    });
+  });
+  await new Promise((r) => mock.listen(P16 + 1, "127.0.0.1", r));
+
+  const srv16 = spawn(process.execPath, [path.join(HERE, "server.mjs")], {
+    cwd: HERE,
+    env: { ...process.env, PORT: String(P16), HOST: "127.0.0.1",
+      LISTING_DATA: dir16, LISTING_KEYWORDS: path.join(dir16, "keywords"), LISTING_ENV_DIR: dir16,
+      CHAT_BASE_URL: "", CHAT_API_KEY: "", CHAT_MODEL: "",
+      IMG_BASE_URL: `http://127.0.0.1:${P16 + 1}`, IMG_API_KEY: "stub-key", IMG_MODEL: "glm-image",
+      IMG_API_MODE: "sync",
+      // 🔴 显式声明"这个上游收参考图"：默认（不配）时服务端**不发**图片，
+      //    本节验的是"上游支持时 FM-09 修得对不对"，所以要把它打开。
+      IMG_IMG2IMG_FIELD: "image_urls" },
+    stdio: "ignore",
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 1400));
+    const res16 = await fetch(`http://127.0.0.1:${P16}/api/chat`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "帮我给这款陶瓷杯出一张白底主图", imageKey: "uploads/ref.png" }),
+    });
+    const events = parseSSE(await res16.text());
+
+    ck("🔴 识图确实被调用过（否则下面的断言是在验一个没发生的场景）", seen.vision >= 1, `vision 调用 ${seen.vision} 次`);
+    const h16 = await (await fetch(`http://127.0.0.1:${P16}/api/health`)).json();
+    ck("配了 IMG_IMG2IMG_FIELD → health.capabilities.imageToImage 为 true",
+      h16?.capabilities?.imageToImage === true, JSON.stringify(h16?.capabilities || {}).slice(0, 200));
+    ck("识图失败被如实告知用户（warn 级工具结果，不是静默吞掉）",
+      events.some((e) => e.type === "tool_result" && e.name === "vision_analyze" && e.level === "warn"),
+      JSON.stringify(events.filter((e) => e.name === "vision_analyze").map((e) => e.level)).slice(0, 160));
+
+    // ── FM-09 的证伪点：识图失败（vision.raw 为空）时，参考图**不能**被架空 ──
+    ck("🔴 出图请求照常发出去了（识图失败不影响「走哪条路」）",
+      seen.imagePayloads.length === 1, `出图请求 ${seen.imagePayloads.length} 次`);
+    const sentPrompt = String(seen.imagePayloads[0]?.prompt || "");
+    ck("🔴 FM-09：识图失败时仍走 composeImg2ImgPrompt（Prompt 含图生图硬约束句）",
+      /Reference image is mandatory/.test(sentPrompt), sentPrompt.slice(0, 160));
+    ck("🔴 FM-09：Prompt 不是文生图那一份（含 Change target / New scene and styling）",
+      /Change target:/.test(sentPrompt) && /New scene and styling:/.test(sentPrompt),
+      sentPrompt.slice(0, 160));
+    ck("🔴 FM-09：Prompt 里不含文生图的特征块（Subject and scene / Composition, lens and framing）",
+      !/Subject and scene:/.test(sentPrompt) && !/Composition, lens and framing:/.test(sentPrompt),
+      sentPrompt.slice(0, 200));
+    ck("🔴 参考图真的随请求发出去了（image_urls 非空，不只是路由对了）",
+      Array.isArray(seen.imagePayloads[0]?.image_urls) && seen.imagePayloads[0].image_urls.length === 1,
+      JSON.stringify(seen.imagePayloads[0]?.image_urls || []).slice(0, 120));
+    ck("🔴 识图失败时场景描述退回用户话里的主体（不是空的）",
+      /Change target:[\s\S]{0,400}New scene and styling: \S/.test(sentPrompt), sentPrompt.slice(0, 260));
+
+    // ── A-3：出图成功后服务端补发 usage 事件，cost 未知时写 null 不写 0 ──
+    const usages = events.filter((e) => e.type === "usage");
+    const imgUsage = usages.find((u) => /出图/.test(String(u.note || "")));
+    ck("A-3：出图成功后服务端发了 usage 事件（此前服务端从不发）",
+      Boolean(imgUsage), JSON.stringify(usages.map((u) => ({ cost: u.cost, note: u.note }))).slice(0, 200));
+    ck("🔴 A-3：上游没返成本时 cost 是 null，不是 0（0 等于对外宣称「这次没花钱」）",
+      imgUsage && imgUsage.cost === null, JSON.stringify(imgUsage || {}).slice(0, 160));
+    ck("A-3：usage 事件带耗时（duration_ms 是测量值）",
+      imgUsage && Number.isFinite(Number(imgUsage.duration_ms)) && imgUsage.duration_ms >= 0,
+      JSON.stringify(imgUsage || {}).slice(0, 160));
+  } finally {
+    srv16.kill();
+    await new Promise((r) => setTimeout(r, 250));
+    mock.close();
+    try { fs.rmSync(dir16, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
+/* ── 13b. degraded（中性）vs error_message（红色）────────────────────
+ * 🔴 语义区别不是措辞，是**用户该做什么**：
+ *    error_message = 整轮失败 → 用户会把已经拿到的 Prompt 一起丢掉；
+ *    degraded = 流程跑完了，只是这一环没跑成 → Prompt 已经产出并发出去了。
+ */
+console.log("\n13b. degraded 事件：没配 Key / 只读演示版都是「这一环没跑成」，不是整轮失败");
+{
+  const P18 = PORT + 19;
+  const dir18 = fs.mkdtempSync(path.join(os.tmpdir(), "clx-verify-deg-"));
+  fs.mkdirSync(path.join(dir18, "gen"), { recursive: true });
+  const srv18 = spawn(process.execPath, [path.join(HERE, "server.mjs")], {
+    cwd: HERE,
+    env: { ...process.env, PORT: String(P18), HOST: "127.0.0.1",
+      LISTING_DATA: dir18, LISTING_KEYWORDS: path.join(dir18, "keywords"), LISTING_ENV_DIR: dir18,
+      // 🔴 没配图片 API：这一环跑不成，但 Prompt 已经产出并发出去了。
+      CHAT_BASE_URL: "", CHAT_API_KEY: "", CHAT_MODEL: "", IMG_BASE_URL: "", IMG_API_KEY: "", IMG_MODEL: "" },
+    stdio: "ignore",
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 1400));
+    const r18 = await fetch(`http://127.0.0.1:${P18}/api/chat`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "帮我给这款陶瓷杯出一张白底主图" }),
+    });
+    const ev18 = parseSSE(await r18.text());
+    const deg = ev18.find((e) => e.type === "degraded");
+    ck("🔴 没配图片 API → 发的是 degraded 事件（不是 error_message 红条）",
+      Boolean(deg), JSON.stringify(ev18.map((e) => e.type)).slice(0, 200));
+    ck("🔴 这一轮没有 error_message（用户不该以为整轮失败、丢掉已拿到的 Prompt）",
+      !ev18.some((e) => e.type === "error_message"),
+      JSON.stringify(ev18.filter((e) => e.type === "error_message").map((e) => e.content)).slice(0, 160));
+    ck("degraded 带 reason（界面要能说清「哪一环没跑成」）",
+      Boolean(deg && typeof deg.reason === "string" && deg.reason.length > 0), JSON.stringify(deg || {}).slice(0, 160));
+    ck("🔴 Prompt 已经产出并发出去（降级的是出图这一环，不是整轮）",
+      ev18.some((e) => e.type === "ai_response" && /Final Image Prompt/.test(String(e.content || ""))),
+      ev18.filter((e) => e.type === "ai_response").length + " 条 ai_response");
+  } finally {
+    srv18.kill();
+    await new Promise((r) => setTimeout(r, 250));
+    try { fs.rmSync(dir18, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+
+  // 只读演示版：同样不能报 error_message。
+  const P19 = PORT + 21;
+  const dir19 = fs.mkdtempSync(path.join(os.tmpdir(), "clx-verify-ro-"));
+  fs.mkdirSync(path.join(dir19, "gen"), { recursive: true });
+  const srv19 = spawn(process.execPath, [path.join(HERE, "server.mjs")], {
+    cwd: HERE,
+    env: { ...process.env, PORT: String(P19), HOST: "127.0.0.1",
+      LISTING_DATA: dir19, LISTING_KEYWORDS: path.join(dir19, "keywords"), LISTING_ENV_DIR: dir19,
+      LISTING_NO_KEY_WRITE: "1",           // ← 只读演示版
+      CHAT_BASE_URL: "", CHAT_API_KEY: "", CHAT_MODEL: "", IMG_BASE_URL: "", IMG_API_KEY: "", IMG_MODEL: "" },
+    stdio: "ignore",
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 1400));
+    const r19 = await fetch(`http://127.0.0.1:${P19}/api/chat`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "帮我给这款陶瓷杯出一张白底主图" }),
+    });
+    const ev19 = parseSSE(await r19.text());
+    ck("🔴 只读演示版 → 发的也是 degraded 事件（不是 error_message 红条）",
+      ev19.some((e) => e.type === "degraded"), JSON.stringify(ev19.map((e) => e.type)).slice(0, 200));
+    ck("🔴 只读演示版这一轮同样没有 error_message",
+      !ev19.some((e) => e.type === "error_message"),
+      JSON.stringify(ev19.filter((e) => e.type === "error_message").map((e) => e.content)).slice(0, 160));
+  } finally {
+    srv19.kill();
+    await new Promise((r) => setTimeout(r, 250));
+    try { fs.rmSync(dir19, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
+/* ════════════════════════════════════════════════════════════════════
+ * 17. 上游不收参考图时：不许假装图生图（2026-12-07 实测 + 官方文档核实）
+ *
+ * 智谱 /images/generations 的请求体只有 model / prompt / quality / size /
+ * watermark_enabled / user_id，**没有任何图片输入字段**（官方文档「输入模态：文本」）。
+ * 我们原来发的 image_urls 被静默忽略 → 界面显示图生图成功，模型其实没见过那张图。
+ * 这一节锁死三件事：① 能力如实上报 ② 不发无效字段 ③ 明确告诉用户
+ * ════════════════════════════════════════════════════════════════════ */
+{
+  const P17 = 8830, dir17 = fs.mkdtempSync(path.join(os.tmpdir(), "clx-verify-noref-"));
+  fs.mkdirSync(path.join(dir17, "uploads"), { recursive: true });
+  const PNG17 = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  fs.writeFileSync(path.join(dir17, "uploads", "ref.png"), PNG17);
+  const seen17 = { imagePayloads: [], vision: 0 };
+  const mock17 = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      if (req.url.includes("/chat/completions")) {
+        seen17.vision++;
+        res.writeHead(429, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "rate limited" } }));
+        return;
+      }
+      if (req.url.includes("/images/generations")) {
+        try { seen17.imagePayloads.push(JSON.parse(body || "{}")); } catch { seen17.imagePayloads.push({}); }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ b64_json: PNG17.toString("base64") }] }));
+        return;
+      }
+      res.writeHead(404); res.end("{}");
+    });
+  });
+  await new Promise((r) => mock17.listen(P17 + 1, "127.0.0.1", r));
+
+  const srv17 = spawn(process.execPath, [path.join(HERE, "server.mjs")], {
+    cwd: HERE,
+    env: { ...process.env, PORT: String(P17), HOST: "127.0.0.1",
+      LISTING_DATA: dir17, LISTING_KEYWORDS: path.join(dir17, "keywords"), LISTING_ENV_DIR: dir17,
+      CHAT_BASE_URL: "", CHAT_API_KEY: "", CHAT_MODEL: "",
+      IMG_BASE_URL: `http://127.0.0.1:${P17 + 1}`, IMG_API_KEY: "stub-key", IMG_MODEL: "glm-image",
+      IMG_API_MODE: "sync",
+      // 🔴 关键：不配 IMG_IMG2IMG_FIELD（= 默认状态）
+      IMG_IMG2IMG_FIELD: "" },
+    stdio: "ignore",
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 1400));
+    const h17 = await (await fetch(`http://127.0.0.1:${P17}/api/health`)).json();
+    ck("🔴 默认不配 IMG_IMG2IMG_FIELD → capabilities.imageToImage = false",
+      h17?.capabilities?.imageToImage === false, JSON.stringify(h17?.capabilities || {}).slice(0, 200));
+
+    const r17 = await fetch(`http://127.0.0.1:${P17}/api/chat`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "给这款宠物饮水机生成一张居家客厅场景图", imageKey: "uploads/ref.png" }),
+    });
+    const ev17 = parseSSE(await r17.text());
+
+    ck("🔴 上游不收图时明确告知用户（degraded，reason=上游不支持图片输入）",
+      ev17.some((e) => e.type === "degraded" && /不支持图片输入/.test(String(e.reason || ""))),
+      JSON.stringify(ev17.filter((e) => e.type === "degraded").map((e) => e.reason)).slice(0, 200));
+    ck("🔴 不发无效的图片字段（payload 里没有任何 image_url / image_urls）",
+      seen17.imagePayloads.length === 1 &&
+        !("image_url" in seen17.imagePayloads[0]) && !("image_urls" in seen17.imagePayloads[0]),
+      JSON.stringify(seen17.imagePayloads[0] || {}).slice(0, 200));
+    ck("🔴 不再在 Prompt 里写「参考图是唯一事实源」（模型根本收不到图，这是无法执行的命令）",
+      !/Reference image is mandatory/.test(String(seen17.imagePayloads[0]?.prompt || "")),
+      String(seen17.imagePayloads[0]?.prompt || "").slice(0, 160));
+    ck("出图 mode 如实标 txt2img（不假装 img2img）",
+      ev17.some((e) => e.type === "tool_call" && e.name === "generate_image" && e.input?.mode === "txt2img"),
+      JSON.stringify(ev17.filter((e) => e.name === "generate_image").map((e) => e.input)).slice(0, 160));
+  } finally {
+    srv17.kill();
+    await new Promise((r) => setTimeout(r, 250));
+    mock17.close();
+    try { fs.rmSync(dir17, { recursive: true, force: true }); } catch { /* ignore */ }
   }
 }
 
