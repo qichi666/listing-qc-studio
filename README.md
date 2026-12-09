@@ -6,8 +6,14 @@
 
 **零 npm 依赖 · 零构建步骤 · 零 API Key 可用**（无 Key 时全功能可用，只出 Prompt 不出真图）。
 
-**线上演示版**：<https://ai-ecommerce-portfolio.app.workbuddy.host/?sharecode=YWNFWYNUOL>
-（只读：不出真图、不写配置；模板匹配 / Prompt 组装 / Listing 质检 / 词库全功能可体验）
+**线上演示**：<https://ai-ecommerce-portfolio.app.workbuddy.host/?sharecode=YWNFWYNUOL>
+
+只读模式：不出真图、不写配置；模板匹配 / Prompt 组装 / Listing 质检 / 词库全功能可体验。
+⚠️ 链接需**整条复制**（含 `?sharecode=`），缺参数会提示「链接不完整」。
+
+![创作台：一句话进，可执行 Prompt 出；右侧是 25 个场景模板，命中依据可见](docs/screenshots/01-studio.png)
+
+![词库：2,075 条真实采集词、670 个 ASIN，按同根词聚合](docs/screenshots/02-keywords.png)
 
 本地运行：`node server.mjs` → 打开 `http://127.0.0.1:8787/`
 
@@ -37,6 +43,8 @@
 - **Rufus / Alexa 信息架构检查**：8 个类目的属性表与问题矩阵，检验"文案里有没有 AI 助手引用得到的答案"，宁低不许高的出处分级
 - 关键词覆盖度分析：区分「真缺口」与「噪声线索」
 - 后台字段导出 + Amazon Flat File CSV；导出单文件 HTML 体检报告
+
+![Listing 质检：素材中心 / 文案编辑 / 进阶与规则三模式，质检是机械判定不是模型意见](docs/screenshots/03-listing-qc.png)
 
 ### ④ 竞品与词库
 
